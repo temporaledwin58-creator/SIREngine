@@ -51,10 +51,10 @@ typedef struct sirTaskLockFreeDeque_s
 {
 	alignas( 64 ) SIRAtomic<int64_t> nTop;
 	alignas( 64 ) SIRAtomic<int64_t> nBottom;
-	SIRAtomic<uint32_t> *pBuffer;
+	SIRAtomic<uint64_t> *pBuffer;
 	uint32_t nMask;
 
-	void init( SIRAtomic<uint32_t> *pStorage, uint32_t nCapacity ) noexcept
+	void init( SIRAtomic<uint64_t> *pStorage, uint32_t nCapacity ) noexcept
 	{
 		nTop.store( 0, SIR_MEMORY_ORDER_RELAXED );
 		nBottom.store( 0, SIR_MEMORY_ORDER_RELAXED );
@@ -62,25 +62,25 @@ typedef struct sirTaskLockFreeDeque_s
 		nMask = nCapacity - 1;
 	}
 
-	bool pushBottom( uint32_t nSlot ) noexcept
+	bool pushBottom( uint64_t nEntry ) noexcept
 	{
 		const int64_t nB = nBottom.load( SIR_MEMORY_ORDER_RELAXED );
 		const int64_t nT = nTop.load( SIR_MEMORY_ORDER_ACQUIRE );
 		if ( nB - nT > ( int64_t )nMask ) {
 			return false;
 		}
-		pBuffer[( uint32_t )nB & nMask].store( nSlot, SIR_MEMORY_ORDER_RELAXED );
+		pBuffer[( uint32_t )nB & nMask].store( nEntry, SIR_MEMORY_ORDER_RELAXED );
 		nBottom.store( nB + 1, SIR_MEMORY_ORDER_RELEASE );
 		return true;
 	}
 
-	bool popBottom( uint32_t *pOut ) noexcept
+	bool popBottom( uint64_t *pOut ) noexcept
 	{
 		const int64_t nB = nBottom.load( SIR_MEMORY_ORDER_RELAXED ) - 1;
 		nBottom.store( nB, SIR_MEMORY_ORDER_SEQUENTIAL );
 		int64_t nT = nTop.load( SIR_MEMORY_ORDER_SEQUENTIAL );
 		if ( nT <= nB ) {
-			const uint32_t nSlot = pBuffer[( uint32_t )nB & nMask].load( SIR_MEMORY_ORDER_RELAXED );
+			const uint64_t nEntry = pBuffer[( uint32_t )nB & nMask].load( SIR_MEMORY_ORDER_RELAXED );
 			if ( nT == nB ) {
 				const bool bWon = nTop.compareExchangeStrong( nT, nT + 1, SIR_MEMORY_ORDER_SEQUENTIAL, SIR_MEMORY_ORDER_RELAXED );
 				nBottom.store( nB + 1, SIR_MEMORY_ORDER_RELAXED );
@@ -88,21 +88,21 @@ typedef struct sirTaskLockFreeDeque_s
 					return false;
 				}
 			}
-			*pOut = nSlot;
+			*pOut = nEntry;
 			return true;
 		}
 		nBottom.store( nB + 1, SIR_MEMORY_ORDER_RELAXED );
 		return false;
 	}
 
-	bool stealTop( uint32_t *pOut ) noexcept
+	bool stealTop( uint64_t *pOut ) noexcept
 	{
 		int64_t nT = nTop.load( SIR_MEMORY_ORDER_ACQUIRE );
 		const int64_t nB = nBottom.load( SIR_MEMORY_ORDER_SEQUENTIAL );
 		if ( nT < nB ) {
-			const uint32_t nSlot = pBuffer[( uint32_t )nT & nMask].load( SIR_MEMORY_ORDER_RELAXED );
+			const uint64_t nEntry = pBuffer[( uint32_t )nT & nMask].load( SIR_MEMORY_ORDER_RELAXED );
 			if ( nTop.compareExchangeStrong( nT, nT + 1, SIR_MEMORY_ORDER_SEQUENTIAL, SIR_MEMORY_ORDER_RELAXED ) ) {
-				*pOut = nSlot;
+				*pOut = nEntry;
 				return true;
 			}
 		}
@@ -134,7 +134,8 @@ SIRTaskScheduler::SIRTaskScheduler( void ) noexcept
       m_pWorkerContexts( nullptr ), m_pWorkers( nullptr ), m_OwnerThread(), m_ProviderOwners{}, m_bProviderBound{}, m_GlobalQueues{},
       m_nFreeHead( SIR_TASK_NONE ), m_nFreeEdgeHead( SIR_TASK_NONE ), m_nDependencyCapacity( 0 ), m_nTaskCapacity( 0 ), m_nWorkerCount( 0 ),
       m_nReadyCpu( 0 ), m_nActive( 0 ), m_nPendingProviders( 0 ), m_nExecutingProviders( 0 ), m_nSubmitted( 0 ), m_nExecuted( 0 ),
-      m_nStealAttempts( 0 ), m_nStealSucceeded( 0 ), m_bInitialized( false ), m_bClosing( false ), m_bEverInitialized( false )
+      m_nStealAttempts( 0 ), m_nStealSucceeded( 0 ), m_bInitialized( false ), m_bClosing( false ), m_bClosingAtomic( 0 ),
+      m_bEverInitialized( false )
 {
 	for ( uint32_t iQueue = 0; iQueue < SIR_TASK_EXEC_COUNT; ++iQueue ) {
 		for ( uint32_t iPriority = 0; iPriority < 3; ++iPriority ) {
@@ -191,8 +192,8 @@ bool SIRTaskScheduler::init( SIRMemoryManager *pMemory, const sirTaskSchedulerCo
 	void *pDequeSlotsMemory =
 	    config.nWorkerCount == 0
 	        ? nullptr
-	        : pMemory->allocateMetadata( ( uint64_t )config.nWorkerCount * nDequeCapacity * sizeof( SIRAtomic<uint32_t> ),
-	                                     alignof( SIRAtomic<uint32_t> ), SIR_MEMORY_DOMAIN_CORE );
+	        : pMemory->allocateMetadata( ( uint64_t )config.nWorkerCount * nDequeCapacity * sizeof( SIRAtomic<uint64_t> ),
+	                                     alignof( SIRAtomic<uint64_t> ), SIR_MEMORY_DOMAIN_CORE );
 	void *pEdgeMemory =
 	    pMemory->allocateMetadata( nEdgeCapacity * sizeof( sirTaskEdge_t ), alignof( sirTaskEdge_t ), SIR_MEMORY_DOMAIN_CORE );
 	if ( pSlotMemory == nullptr ||
@@ -213,7 +214,7 @@ bool SIRTaskScheduler::init( SIRMemoryManager *pMemory, const sirTaskSchedulerCo
 	m_pWorkers = ( SIRThread * )pThreadMemory;
 	m_pLocalQueues = ( sirTaskQueue_t * )pQueueMemory;
 	m_pLocalDeques = ( sirTaskLockFreeDeque_t * )pDequeMemory;
-	SIRAtomic<uint32_t> *pDequeSlots = ( SIRAtomic<uint32_t> * )pDequeSlotsMemory;
+	SIRAtomic<uint64_t> *pDequeSlots = ( SIRAtomic<uint64_t> * )pDequeSlotsMemory;
 	m_pWorkerContexts = ( sirTaskWorkerContext_t * )pContextMemory;
 	for ( uint32_t iWorker = 0; iWorker < config.nWorkerCount; ++iWorker ) {
 		m_pWorkerContexts[iWorker] = { this, iWorker };
@@ -223,9 +224,9 @@ bool SIRTaskScheduler::init( SIRMemoryManager *pMemory, const sirTaskSchedulerCo
 			m_pLocalQueues[iWorker].nHead[iPriority] = SIR_TASK_NONE;
 			m_pLocalQueues[iWorker].nTail[iPriority] = SIR_TASK_NONE;
 		}
-		SIRAtomic<uint32_t> *pWorkerRing = pDequeSlots + ( ( uint64_t )iWorker * nDequeCapacity );
+		SIRAtomic<uint64_t> *pWorkerRing = pDequeSlots + ( ( uint64_t )iWorker * nDequeCapacity );
 		for ( uint32_t iEntry = 0; iEntry < nDequeCapacity; ++iEntry ) {
-			new ( pWorkerRing + iEntry ) SIRAtomic<uint32_t>( SIR_TASK_NONE );
+			new ( pWorkerRing + iEntry ) SIRAtomic<uint64_t>( UINT64_MAX );
 		}
 		new ( m_pLocalDeques + iWorker ) sirTaskLockFreeDeque_t();
 		m_pLocalDeques[iWorker].init( pWorkerRing, nDequeCapacity );
@@ -280,11 +281,17 @@ bool SIRTaskScheduler::shutdown( void ) noexcept
 		return false;
 	}
 	m_bClosing = true;
+	m_bClosingAtomic.store( 1, SIR_MEMORY_ORDER_RELEASE );
 	for ( uint32_t iSlot = 0; iSlot < m_nTaskCapacity; ++iSlot ) {
 		sirTaskSlot_t& slot = m_pSlots[iSlot];
-		if ( slot.eState == SIR_TASK_QUEUED || slot.eState == SIR_TASK_BLOCKED ) {
+		const sirTaskState_t eEffective =
+		    ( slot.eState == SIR_TASK_QUEUED && slot.nQueueWorker != SIR_TASK_NONE &&
+		      slot.nDequeClaimed.load( SIR_MEMORY_ORDER_ACQUIRE ) != 0 )
+		        ? SIR_TASK_RUNNING
+		        : slot.eState;
+		if ( eEffective == SIR_TASK_QUEUED || eEffective == SIR_TASK_BLOCKED ) {
 			cancelTreeLocked( iSlot );
-		} else if ( slot.eState == SIR_TASK_RUNNING ) {
+		} else if ( eEffective == SIR_TASK_RUNNING ) {
 			slot.bCancellationRequested = true;
 		}
 	}
@@ -332,7 +339,8 @@ void SIRTaskScheduler::enqueueLocked( uint32_t nSlot ) noexcept
 		slot.nNext = SIR_TASK_NONE;
 		slot.nQueueWorker = nWorker;
 		slot.nDequeClaimed.store( 0, SIR_MEMORY_ORDER_RELEASE );
-		if ( m_pLocalDeques[nWorker].pushBottom( nSlot ) ) {
+		const uint64_t nPacked = ( ( uint64_t )slot.nGeneration << 32 ) | ( uint64_t )nSlot;
+		if ( m_pLocalDeques[nWorker].pushBottom( nPacked ) ) {
 			m_nReadyCpu.fetchAdd( 1, SIR_MEMORY_ORDER_RELEASE );
 			return;
 		}
@@ -424,30 +432,46 @@ uint32_t SIRTaskScheduler::dequeueQueueLocked( sirTaskQueue_t& queue, bool bFrom
 
 uint32_t SIRTaskScheduler::tryClaimLockFree( uint32_t nWorker ) noexcept
 {
-	if ( m_pLocalDeques == nullptr || nWorker >= m_nWorkerCount ) {
+	if ( m_pLocalDeques == nullptr || nWorker >= m_nWorkerCount || m_bClosingAtomic.load( SIR_MEMORY_ORDER_ACQUIRE ) != 0 ) {
 		return SIR_TASK_NONE;
 	}
-	// Fast path 1: owner LIFO pop from local Chase-Lev deque (no m_Mutex).
-	uint32_t nSlot = SIR_TASK_NONE;
-	while ( m_pLocalDeques[nWorker].popBottom( &nSlot ) ) {
+	auto tryClaimPacked = [&]( uint64_t nPacked ) noexcept -> uint32_t {
+		const uint32_t nSlot = ( uint32_t )( nPacked & UINT32_MAX );
+		const uint32_t nExpectedGen = ( uint32_t )( nPacked >> 32 );
+		if ( nSlot >= m_nTaskCapacity ) {
+			return SIR_TASK_NONE;
+		}
+		sirTaskSlot_t& slot = m_pSlots[nSlot];
+		if ( slot.nGeneration != nExpectedGen ) {
+			return SIR_TASK_NONE;
+		}
 		uint8_t nExpected = 0;
-		if ( m_pSlots[nSlot].nDequeClaimed.compareExchangeStrong( nExpected, 1, SIR_MEMORY_ORDER_ACQUIRE_RELEASE,
-		                                                          SIR_MEMORY_ORDER_ACQUIRE ) ) {
+		if ( slot.nDequeClaimed.compareExchangeStrong( nExpected, 1, SIR_MEMORY_ORDER_ACQUIRE_RELEASE, SIR_MEMORY_ORDER_ACQUIRE ) ) {
+			if ( slot.nGeneration != nExpectedGen ) {
+				return SIR_TASK_NONE;
+			}
 			m_nReadyCpu.fetchSub( 1, SIR_MEMORY_ORDER_RELEASE );
 			return nSlot;
+		}
+		return SIR_TASK_NONE;
+	};
+	// Fast path 1: owner LIFO pop from local Chase-Lev deque (no m_Mutex).
+	uint64_t nPacked = UINT64_MAX;
+	while ( m_pLocalDeques[nWorker].popBottom( &nPacked ) ) {
+		const uint32_t nClaimed = tryClaimPacked( nPacked );
+		if ( nClaimed != SIR_TASK_NONE ) {
+			return nClaimed;
 		}
 	}
 	// Fast path 2: lock-free FIFO work-stealing from peer Chase-Lev deques.
 	for ( uint32_t iOffset = 1; iOffset < m_nWorkerCount; ++iOffset ) {
 		const uint32_t iVictim = ( nWorker + iOffset ) % m_nWorkerCount;
 		m_nStealAttempts.fetchAdd( 1, SIR_MEMORY_ORDER_RELAXED );
-		while ( m_pLocalDeques[iVictim].stealTop( &nSlot ) ) {
-			uint8_t nExpected = 0;
-			if ( m_pSlots[nSlot].nDequeClaimed.compareExchangeStrong( nExpected, 1, SIR_MEMORY_ORDER_ACQUIRE_RELEASE,
-			                                                          SIR_MEMORY_ORDER_ACQUIRE ) ) {
+		while ( m_pLocalDeques[iVictim].stealTop( &nPacked ) ) {
+			const uint32_t nClaimed = tryClaimPacked( nPacked );
+			if ( nClaimed != SIR_TASK_NONE ) {
 				m_nStealSucceeded.fetchAdd( 1, SIR_MEMORY_ORDER_RELAXED );
-				m_nReadyCpu.fetchSub( 1, SIR_MEMORY_ORDER_RELEASE );
-				return nSlot;
+				return nClaimed;
 			}
 		}
 	}
@@ -803,7 +827,14 @@ bool SIRTaskScheduler::isCancellationRequested( sirTaskHandle_t task ) noexcept
 sirTaskState_t SIRTaskScheduler::getState( sirTaskHandle_t task ) noexcept
 {
 	m_Mutex.lock();
-	const sirTaskState_t eState = isCurrentHandleLocked( task ) ? m_pSlots[task.nSlot].eState : SIR_TASK_INVALID;
+	sirTaskState_t eState = SIR_TASK_INVALID;
+	if ( isCurrentHandleLocked( task ) ) {
+		const sirTaskSlot_t& slot = m_pSlots[task.nSlot];
+		eState = ( slot.eState == SIR_TASK_QUEUED && slot.nQueueWorker != SIR_TASK_NONE &&
+		           slot.nDequeClaimed.load( SIR_MEMORY_ORDER_ACQUIRE ) != 0 )
+		             ? SIR_TASK_RUNNING
+		             : slot.eState;
+	}
 	m_Mutex.unlock();
 	return eState;
 }
@@ -819,7 +850,10 @@ bool SIRTaskScheduler::queryTask( sirTaskHandle_t task, sirTaskState_t *pState, 
 		return false;
 	}
 	const sirTaskSlot_t& slot = m_pSlots[task.nSlot];
-	*pState = slot.eState;
+	*pState = ( slot.eState == SIR_TASK_QUEUED && slot.nQueueWorker != SIR_TASK_NONE &&
+	            slot.nDequeClaimed.load( SIR_MEMORY_ORDER_ACQUIRE ) != 0 )
+	              ? SIR_TASK_RUNNING
+	              : slot.eState;
 	*pExecutor = slot.eExecutor;
 	m_Mutex.unlock();
 	return true;

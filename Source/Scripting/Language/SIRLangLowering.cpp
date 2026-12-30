@@ -1218,9 +1218,8 @@ static void sirLangLowerStatement( sirLangLowerState_t *pState, uint32_t iNode )
 			for ( uint32_t k = 0; k < nMutatedCount; ++k ) {
 				szLatchVals[k] = pState->szCurrentValues[szMutatedDecls[k]];
 			}
-			const uint32_t nFirstBodyVar = bIsFor ? 1U : 0U;
 			if ( !mergeJumpEdges( !pState->bTerminated, SIR_LANG_INVALID_INDEX, szLatchVals, loopCtx.szContinueJumps,
-			                      loopCtx.szContinueValues, loopCtx.nContinueCount, nFirstBodyVar ) ) {
+			                      loopCtx.szContinueValues, loopCtx.nContinueCount, 0 ) ) {
 				pState->bInConditional = bOldConditional;
 				return;
 			}
@@ -1230,7 +1229,7 @@ static void sirLangLowerStatement( sirLangLowerState_t *pState, uint32_t iNode )
 					pState->bInConditional = bOldConditional;
 					return;
 				}
-				sirLangEmit( pState, { SIR_LANG_OP_ADD, eForIndexType, 0, iNextIdx, szPhiReg[0], iForOneReg, 0, 0, iNode } );
+				sirLangEmit( pState, { SIR_LANG_OP_ADD, eForIndexType, 0, iNextIdx, szLatchVals[0], iForOneReg, 0, 0, iNode } );
 				szLatchVals[0] = iNextIdx;
 			}
 			const uint32_t iBackJump =

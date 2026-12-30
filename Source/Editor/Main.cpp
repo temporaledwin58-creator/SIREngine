@@ -141,6 +141,15 @@ static bool sirEditorSaveViewportScene( const sirGLSceneNodeVisual_t *pNodes, ui
 
 	static constexpr char SZ_PREFIX[] = "# sir_viewport_pos = Vector3(";
 	constexpr size_t N_PREFIX = sizeof( SZ_PREFIX ) - 1;
+	bool bCRLF = false;
+	for ( size_t i = 0; i + 1 < pCtx->nSourceBytes; ++i ) {
+		if ( pCtx->pszSource[i] == '\r' && pCtx->pszSource[i + 1] == '\n' ) {
+			bCRLF = true;
+			break;
+		}
+	}
+	const char *pszEol = bCRLF ? "\r\n" : "\n";
+	const size_t nEolLen = bCRLF ? 2 : 1;
 	int32_t iCurrentNode = -1;
 	size_t iPos = 0;
 	bool bOk = true;
@@ -164,12 +173,12 @@ static bool sirEditorSaveViewportScene( const sirGLSceneNodeVisual_t *pNodes, ui
 			++iCurrentNode;
 			if ( ( uint32_t )iCurrentNode < nNodeCount ) {
 				if ( iLineEnd == pCtx->nSourceBytes ) {
-					bOk = appendBytes( "\n", 1 );
+					bOk = appendBytes( pszEol, nEolLen );
 				}
 				char szPosLine[96] = {};
-				const int nLen = snprintf( szPosLine, sizeof( szPosLine ), "# sir_viewport_pos = Vector3(%.3f, %.3f, %.3f)\n",
+				const int nLen = snprintf( szPosLine, sizeof( szPosLine ), "# sir_viewport_pos = Vector3(%.3f, %.3f, %.3f)%s",
 				                           ( double )pNodes[iCurrentNode].fPos[0], ( double )pNodes[iCurrentNode].fPos[1],
-				                           ( double )pNodes[iCurrentNode].fPos[2] );
+				                           ( double )pNodes[iCurrentNode].fPos[2], pszEol );
 				if ( bOk && nLen > 0 ) {
 					bOk = appendBytes( szPosLine, ( size_t )nLen );
 				}
@@ -187,7 +196,13 @@ static bool sirEditorSaveViewportScene( const sirGLSceneNodeVisual_t *pNodes, ui
 	}
 
 	char szTempPath[512] = {};
-	snprintf( szTempPath, sizeof( szTempPath ), "%s.sir_tmp", pCtx->pszPath );
+	const int nTmpLen = snprintf( szTempPath, sizeof( szTempPath ), "%s.sir_tmp", pCtx->pszPath );
+	if ( nTmpLen < 0 || ( size_t )nTmpLen >= sizeof( szTempPath ) ) {
+		free( pOut );
+		fputs( "SIREditor: scene path too long for atomic temporary staging\n", stderr );
+		fflush( stderr );
+		return false;
+	}
 	sirEditorFileWriteRequest_t request = {};
 	request.pszDestination = pCtx->pszPath;
 	request.pszTemporary = szTempPath;

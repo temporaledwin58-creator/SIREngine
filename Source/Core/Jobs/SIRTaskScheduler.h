@@ -157,6 +157,7 @@ private:
 	SIRAtomic<uint64_t> m_nStealSucceeded;
 	bool m_bInitialized;
 	bool m_bClosing;
+	SIRAtomic<uint8_t> m_bClosingAtomic;
 	bool m_bEverInitialized;
 };
 

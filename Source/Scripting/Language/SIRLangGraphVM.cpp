@@ -89,6 +89,9 @@ static sirLangVMError_t sirLangFloatOperation( const sirLangCIRInstruction_t& in
 		default:
 			return SIR_LANG_VM_INVALID_OPCODE;
 		}
+		if ( isfinite( fA ) && isfinite( fB ) && isinf( fOut ) ) {
+			return SIR_LANG_VM_ARITHMETIC_OVERFLOW;
+		}
 		*pResult = { sirLangF32ToBits( fOut ), SIR_LANG_VALUE_F32 };
 		return SIR_LANG_VM_OK;
 	}
@@ -113,6 +116,9 @@ static sirLangVMError_t sirLangFloatOperation( const sirLangCIRInstruction_t& in
 		break;
 	default:
 		return SIR_LANG_VM_INVALID_OPCODE;
+	}
+	if ( isfinite( dA ) && isfinite( dB ) && isinf( dOut ) ) {
+		return SIR_LANG_VM_ARITHMETIC_OVERFLOW;
 	}
 	*pResult = { sirLangF64ToBits( dOut ), SIR_LANG_VALUE_F64 };
 	return SIR_LANG_VM_OK;

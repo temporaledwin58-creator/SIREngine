@@ -14,6 +14,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 */
 
 #include <Scripting/Language/SIRLangLowering.h>
+#include <Scripting/Language/SIRLangSourceCompiler.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -209,9 +210,193 @@ static void testSourceSignatureToGraphVM( void ) noexcept
 	assert( result.result.eType == SIR_LANG_VALUE_U16 && result.result.nBits == 42 );
 }
 
+static void testControlFlowAndFloatLowering( void ) noexcept
+{
+	static constexpr char szSource[] =
+	    "function classify(i32 x) returns i32 {\n"
+	    "  if (x < 0) { return -1; }\n"
+	    "  else if (x == 0) { return 0; }\n"
+	    "  else if (x < 10) { return 1; }\n"
+	    "  else { return 2; }\n"
+	    "}\n"
+	    "function sum_while(i32 n) returns i32 {\n"
+	    "  i32 i = 0;\n"
+	    "  i32 s = 0;\n"
+	    "  while (i < n) {\n"
+	    "    i = i + 1;\n"
+	    "    if (i == 3) { continue; }\n"
+	    "    if (i == 6) { break; }\n"
+	    "    s = s + i;\n"
+	    "  }\n"
+	    "  return s;\n"
+	    "}\n"
+	    "function sum_for(i32 limit) returns i32 {\n"
+	    "  i32 s = 0;\n"
+	    "  for (i in limit) {\n"
+	    "    if (i == 7) { break; }\n"
+	    "    if (i == 2 or i == 4 or i == 6) { continue; }\n"
+	    "    s = s + i;\n"
+	    "  }\n"
+	    "  return s;\n"
+	    "}\n"
+	    "function accum_f32(i32 count, f32 step) returns f32 {\n"
+	    "  f32 acc = 0.0;\n"
+	    "  for (i in count) {\n"
+	    "    acc = acc + step;\n"
+	    "  }\n"
+	    "  return acc;\n"
+	    "}\n"
+	    "function for_mutate_iter(i32 limit) returns i32 {\n"
+	    "  i32 s = 0;\n"
+	    "  for (i in limit) {\n"
+	    "    s = s + i;\n"
+	    "    if (i == 2) {\n"
+	    "      i = 5;\n"
+	    "    }\n"
+	    "  }\n"
+	    "  return s;\n"
+	    "}\n"
+	    "function mul_f32(f32 a, f32 b) returns f32 {\n"
+	    "  return a * b;\n"
+	    "}\n";
+
+	sirLangToken_t szTokens[1024] = {};
+	sirLangSyntaxNode_t szNodes[1024] = {};
+	sirLangParseDiagnostic_t szParseDiag[32] = {};
+	sirLangSemanticSymbol_t szSymbols[1024] = {};
+	sirLangResolvedReference_t szRefs[1024] = {};
+	sirLangSemanticDiagnostic_t szSemDiag[32] = {};
+	sirLangFunctionSignature_t szSigs[16] = {};
+	sirLangSignatureParameter_t szSigParams[64] = {};
+	sirLangResolvedCall_t szCalls[64] = {};
+	sirLangTypeIdentity_t szNodeTypes[1024] = {};
+	sirLangSignatureDiagnostic_t szSigDiag[32] = {};
+	sirLangHIRNode_t szHIR[1024] = {};
+	sirLangCIRFunction_t szCIRFuncs[16] = {};
+	sirLangCIRInstruction_t szCIRInstrs[1024] = {};
+	sirLangValueKind_t szParamTypes[64] = {};
+	uint32_t szCallArgs[64] = {};
+	sirLangEffectFunction_t szEffects[16] = {};
+
+	sirLangCompileWorkspace_t ws = {};
+	ws.syntax.pTokens = szTokens;
+	ws.syntax.nTokenCapacity = 1024;
+	ws.syntax.pNodes = szNodes;
+	ws.syntax.nNodeCapacity = 1024;
+	ws.syntax.pDiagnostics = szParseDiag;
+	ws.syntax.nDiagnosticCapacity = 32;
+	ws.semantic.pSymbols = szSymbols;
+	ws.semantic.nSymbolCapacity = 1024;
+	ws.semantic.pReferences = szRefs;
+	ws.semantic.nReferenceCapacity = 1024;
+	ws.semantic.pDiagnostics = szSemDiag;
+	ws.semantic.nDiagnosticCapacity = 32;
+	ws.signatures.pFunctions = szSigs;
+	ws.signatures.nFunctionCapacity = 16;
+	ws.signatures.pParameters = szSigParams;
+	ws.signatures.nParameterCapacity = 64;
+	ws.signatures.pCalls = szCalls;
+	ws.signatures.nCallCapacity = 64;
+	ws.signatures.pNodeTypes = szNodeTypes;
+	ws.signatures.nNodeTypeCapacity = 1024;
+	ws.signatures.pDiagnostics = szSigDiag;
+	ws.signatures.nDiagnosticCapacity = 32;
+	ws.hir.pNodes = szHIR;
+	ws.hir.nCapacity = 1024;
+	ws.cir.pFunctions = szCIRFuncs;
+	ws.cir.nFunctionCapacity = 16;
+	ws.cir.pInstructions = szCIRInstrs;
+	ws.cir.nInstructionCapacity = 1024;
+	ws.cir.pParameterTypes = szParamTypes;
+	ws.cir.nParameterTypeCapacity = 64;
+	ws.cir.pCallArguments = szCallArgs;
+	ws.cir.nCallArgumentCapacity = 64;
+	ws.cir.nModuleId = 7;
+	ws.cir.nSchemaId = 1;
+	ws.cir.nLayoutDigest = 11;
+	ws.cir.nBindingDigest = 13;
+	ws.effects.pFunctions = szEffects;
+	ws.effects.nCapacity = 16;
+
+	const sirLangSourceView_t view = { ( const uint8_t * )szSource, ( uint32_t )( sizeof( szSource ) - 1 ) };
+	assert( SIRLangCompileSource( view, &ws ) );
+	assert( ws.cir.program.nFunctionCount == 6 );
+	assert( SIRLangVerifyCIR( &ws.cir.program ) == SIR_LANG_VM_OK );
+
+	auto runI32 = [&]( uint32_t iFn, int32_t nArg ) -> int32_t {
+		uint64_t nBits = 0;
+		const int64_t nExt = nArg;
+		memcpy( &nBits, &nExt, sizeof( nExt ) );
+		const sirLangVMValue_t arg = { nBits, SIR_LANG_VALUE_I32 };
+		sirLangVMInvocation_t inv = {};
+		inv.nFunctionId = ws.cir.program.pFunctions[iFn].nFunctionId;
+		inv.pArguments = &arg;
+		inv.nArgumentCount = 1;
+		inv.nFuel = 4096;
+		inv.nExpectedLayoutDigest = ws.cir.nLayoutDigest;
+		inv.nExpectedBindingDigest = ws.cir.nBindingDigest;
+		const sirLangVMRunResult_t res = SIRLangRunGraphVM( &ws.cir.program, inv );
+		assert( res.eError == SIR_LANG_VM_OK );
+		assert( res.result.eType == SIR_LANG_VALUE_I32 );
+		return ( int32_t )res.result.nBits;
+	};
+
+	// else-if chain
+	assert( runI32( 0, -5 ) == -1 );
+	assert( runI32( 0, 0 ) == 0 );
+	assert( runI32( 0, 4 ) == 1 );
+	assert( runI32( 0, 25 ) == 2 );
+
+	// while + continue(3) + break(6): 1 + 2 + 4 + 5 = 12
+	assert( runI32( 1, 10 ) == 12 );
+
+	// for + continue(2,4,6) + break(7): 0 + 1 + 3 + 5 = 9
+	assert( runI32( 2, 10 ) == 9 );
+
+	// for + f32 accumulation: 8 * 0.25f = 2.0f
+	const float fStep = 0.25f;
+	uint32_t nStepBits = 0;
+	memcpy( &nStepBits, &fStep, sizeof( nStepBits ) );
+	const sirLangVMValue_t szArgs[2] = { { 8U, SIR_LANG_VALUE_I32 }, { ( uint64_t )nStepBits, SIR_LANG_VALUE_F32 } };
+	sirLangVMInvocation_t invF = {};
+	invF.nFunctionId = ws.cir.program.pFunctions[3].nFunctionId;
+	invF.pArguments = szArgs;
+	invF.nArgumentCount = 2;
+	invF.nFuel = 4096;
+	invF.nExpectedLayoutDigest = ws.cir.nLayoutDigest;
+	invF.nExpectedBindingDigest = ws.cir.nBindingDigest;
+	const sirLangVMRunResult_t resF = SIRLangRunGraphVM( &ws.cir.program, invF );
+	assert( resF.eError == SIR_LANG_VM_OK );
+	assert( resF.result.eType == SIR_LANG_VALUE_F32 );
+	float fActual = 0.0f;
+	const uint32_t nActualBits = ( uint32_t )resF.result.nBits;
+	memcpy( &fActual, &nActualBits, sizeof( fActual ) );
+	assert( fActual > 1.999f && fActual < 2.001f );
+
+	// for loop iterator mutation: i = 0, 1, 2 (set i=5 -> next 6), 6, 7 -> sum = 0+1+2+6+7 = 16
+	assert( runI32( 4, 8 ) == 16 );
+
+	// f32 overflow to Inf must trap with SIR_LANG_VM_ARITHMETIC_OVERFLOW
+	const float fHuge = 1.0e38f;
+	uint32_t nHugeBits = 0;
+	memcpy( &nHugeBits, &fHuge, sizeof( nHugeBits ) );
+	const sirLangVMValue_t szHugeArgs[2] = { { ( uint64_t )nHugeBits, SIR_LANG_VALUE_F32 },
+	                                         { ( uint64_t )nHugeBits, SIR_LANG_VALUE_F32 } };
+	sirLangVMInvocation_t invOv = {};
+	invOv.nFunctionId = ws.cir.program.pFunctions[5].nFunctionId;
+	invOv.pArguments = szHugeArgs;
+	invOv.nArgumentCount = 2;
+	invOv.nFuel = 4096;
+	invOv.nExpectedLayoutDigest = ws.cir.nLayoutDigest;
+	invOv.nExpectedBindingDigest = ws.cir.nBindingDigest;
+	const sirLangVMRunResult_t resOv = SIRLangRunGraphVM( &ws.cir.program, invOv );
+	assert( resOv.eError == SIR_LANG_VM_ARITHMETIC_OVERFLOW );
+}
+
 int main( void )
 {
 	testSourceSignatureToGraphVM();
+	testControlFlowAndFloatLowering();
 	puts( "SIR-Lang HIR -> CIR -> GraphVM pipeline tests passed" );
 	return 0;
 }

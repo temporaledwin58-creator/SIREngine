@@ -512,7 +512,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			};
 			setupMeshVAO( &hCubeVAO, &hCubeVBO, s_szCubeVertices, sizeof( s_szCubeVertices ), SIR_GL_STATIC_DRAW );
 			setupMeshVAO( &hGridVAO, &hGridVBO, szGridVertices, sizeof( szGridVertices ), SIR_GL_STATIC_DRAW );
-			setupMeshVAO( &hLinkVAO, &hLinkVBO, nullptr, 64 * 2 * 9 * sizeof( float ), SIR_GL_DYNAMIC_DRAW );
+			setupMeshVAO( &hLinkVAO, &hLinkVBO, nullptr, 68 * 2 * 9 * sizeof( float ), SIR_GL_DYNAMIC_DRAW );
 		}
 	}
 
@@ -631,8 +631,14 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 		}
 
 		const double dNow = sirMonotonicSeconds();
-		const float fDelta = ( float )( dNow - dPrev );
+		double dRawDelta = dNow - dPrev;
 		dPrev = dNow;
+		if ( dRawDelta < 0.0 ) {
+			dRawDelta = 0.0;
+		} else if ( dRawDelta > 0.1 ) {
+			dRawDelta = 0.1;
+		}
+		const float fDelta = ( float )dRawDelta;
 		if ( !bPaused ) {
 			fSpin += fDelta * 0.75f;
 			if ( pCallbacks != nullptr && pCallbacks->pfnOnFrame != nullptr ) {
