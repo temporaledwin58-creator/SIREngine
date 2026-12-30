@@ -35,6 +35,43 @@ static bool sirGLIsSoftware( const sirGLProbe_t *pProbe ) noexcept
 	       sirGLHasText( pProbe->szRenderer, "Software Rasterizer" ) || sirGLHasText( pProbe->szRenderer, "SWR" );
 }
 
+sirGraphicsResult_t sirGLValidateProgrammable21( const sirGLProbe_t *pProbe ) noexcept
+{
+	if ( pProbe == nullptr ) {
+		return SIR_GRAPHICS_INVALID_ARGUMENT;
+	}
+	// Minimum programmable-shader OpenGL floor: OpenGL 2.1 (GLSL 1.20).
+	if ( pProbe->nMajor < 2 || ( pProbe->nMajor == 2 && pProbe->nMinor < 1 ) || pProbe->nMaximumTextureSize < 64 ||
+	     pProbe->szVendor[0] == '\0' || pProbe->szRenderer[0] == '\0' ) {
+		return SIR_GRAPHICS_UNSUPPORTED;
+	}
+	return SIR_GRAPHICS_SUCCESS;
+}
+
+uint32_t sirGLShaderProfileForVersion( uint32_t nMajor, uint32_t nMinor ) noexcept
+{
+	if ( nMajor < 2 || ( nMajor == 2 && nMinor < 1 ) ) {
+		return 0;
+	}
+	if ( nMajor == 2 ) {
+		return 120;
+	}
+	if ( nMajor == 3 ) {
+		switch ( nMinor ) {
+		case 0:
+			return 130;
+		case 1:
+			return 140;
+		case 2:
+			return 150;
+		default:
+			return 330;
+		}
+	}
+	const uint32_t nClampedMinor = nMinor > 6 ? 6 : nMinor;
+	return 400U + nClampedMinor * 10U;
+}
+
 sirGraphicsResult_t sirGLValidateCore46( const sirGLProbe_t *pProbe ) noexcept
 {
 	if ( pProbe == nullptr ) {
@@ -101,6 +138,33 @@ sirGraphicsResult_t sirGLBuildCapabilities( const sirGLProbe_t *pProbe, uint32_t
 	result.nMaximumFramesInFlight = 1; // Native submission/fence support is not implemented yet.
 	result.nShaderProfile = 460;
 	result.nEnabledFeatures = 0; // Do not advertise commands the provider cannot execute.
+	*pCapabilities = result;
+	return SIR_GRAPHICS_SUCCESS;
+}
+
+sirGraphicsResult_t sirGLBuildProgrammableCapabilities( const sirGLProbe_t *pProbe, uint32_t nGeneration,
+                                                        sirGraphicsABICapabilities_t *pCapabilities ) noexcept
+{
+	if ( pCapabilities == nullptr || pCapabilities->nSize < sizeof( *pCapabilities ) || nGeneration == 0 ) {
+		return SIR_GRAPHICS_INVALID_ARGUMENT;
+	}
+	const sirGraphicsResult_t eResult = sirGLValidateProgrammable21( pProbe );
+	if ( eResult != SIR_GRAPHICS_SUCCESS ) {
+		return eResult;
+	}
+	sirGraphicsABICapabilities_t result = {};
+	result.nSize = sizeof( result );
+	result.nDeviceGeneration = nGeneration;
+	result.nBackend = SIR_GRAPHICS_BACKEND_OPENGL;
+	result.nAdapterKind = sirGLIsSoftware( pProbe ) ? SIR_GRAPHICS_ABI_ADAPTER_SOFTWARE : SIR_GRAPHICS_ABI_ADAPTER_OTHER;
+	result.nEnabledQueues = 1U << SIR_GRAPHICS_QUEUE_DIRECT;
+	result.nMaximumTextureDimension = pProbe->nMaximumTextureSize;
+	result.nMaximumColorAttachments = pProbe->nMaximumColorAttachments > 0 ? pProbe->nMaximumColorAttachments : 1;
+	result.nMaximumBindings = pProbe->nMaximumUniformBindings > 0 ? pProbe->nMaximumUniformBindings : 8;
+	result.nMaximumSamples = 1;
+	result.nMaximumFramesInFlight = 1;
+	result.nShaderProfile = sirGLShaderProfileForVersion( pProbe->nMajor, pProbe->nMinor );
+	result.nEnabledFeatures = 0;
 	*pCapabilities = result;
 	return SIR_GRAPHICS_SUCCESS;
 }

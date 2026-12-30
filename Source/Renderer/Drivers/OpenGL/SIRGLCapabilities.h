@@ -27,8 +27,12 @@ of merchantability, fitness for a particular purpose and noninfringement.
 #include <Renderer/Drivers/OpenGL/SIRGLContext.h>
 
 sirGraphicsResult_t sirGLValidateCore46( const sirGLProbe_t *pProbe ) noexcept;
+sirGraphicsResult_t sirGLValidateProgrammable21( const sirGLProbe_t *pProbe ) noexcept;
+uint32_t sirGLShaderProfileForVersion( uint32_t nMajor, uint32_t nMinor ) noexcept;
 sirGraphicsResult_t sirGLBuildAdapter( const sirGLProbe_t *pProbe, sirGraphicsABIAdapter_t *pAdapter ) noexcept;
 sirGraphicsResult_t sirGLBuildCapabilities( const sirGLProbe_t *pProbe, uint32_t nGeneration,
                                             sirGraphicsABICapabilities_t *pCapabilities ) noexcept;
+sirGraphicsResult_t sirGLBuildProgrammableCapabilities( const sirGLProbe_t *pProbe, uint32_t nGeneration,
+                                                        sirGraphicsABICapabilities_t *pCapabilities ) noexcept;
 
 #endif // __SIRENGINE_SIRGLCAPABILITIES_H__

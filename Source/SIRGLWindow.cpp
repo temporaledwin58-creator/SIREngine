@@ -24,6 +24,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -37,6 +38,7 @@ typedef void ( *pfnGlGetShaderInfoLog_t )( GLuint, GLsizei, GLsizei *, GLchar * 
 typedef void ( *pfnGlDeleteShader_t )( GLuint );
 typedef GLuint ( *pfnGlCreateProgram_t )( void );
 typedef void ( *pfnGlAttachShader_t )( GLuint, GLuint );
+typedef void ( *pfnGlBindAttribLocation_t )( GLuint, GLuint, const GLchar * );
 typedef void ( *pfnGlLinkProgram_t )( GLuint );
 typedef void ( *pfnGlGetProgramiv_t )( GLuint, GLenum, GLint * );
 typedef void ( *pfnGlGetProgramInfoLog_t )( GLuint, GLsizei, GLsizei *, GLchar * );
@@ -66,6 +68,7 @@ typedef struct sirGLPipelineProcs_s
 	pfnGlDeleteShader_t glDeleteShader;
 	pfnGlCreateProgram_t glCreateProgram;
 	pfnGlAttachShader_t glAttachShader;
+	pfnGlBindAttribLocation_t glBindAttribLocation;
 	pfnGlLinkProgram_t glLinkProgram;
 	pfnGlGetProgramiv_t glGetProgramiv;
 	pfnGlGetProgramInfoLog_t glGetProgramInfoLog;
@@ -114,32 +117,36 @@ template <typename TProc> static bool sirLoadGLProc( const char *pszName, TProc 
 static bool sirLoadPipelineProcs( sirGLPipelineProcs_t *pProcs ) noexcept
 {
 	*pProcs = {};
-	return sirLoadGLProc( "glCreateShader", &pProcs->glCreateShader ) &&
-	       sirLoadGLProc( "glShaderSource", &pProcs->glShaderSource ) &&
-	       sirLoadGLProc( "glCompileShader", &pProcs->glCompileShader ) &&
-	       sirLoadGLProc( "glGetShaderiv", &pProcs->glGetShaderiv ) &&
-	       sirLoadGLProc( "glGetShaderInfoLog", &pProcs->glGetShaderInfoLog ) &&
-	       sirLoadGLProc( "glDeleteShader", &pProcs->glDeleteShader ) &&
-	       sirLoadGLProc( "glCreateProgram", &pProcs->glCreateProgram ) &&
-	       sirLoadGLProc( "glAttachShader", &pProcs->glAttachShader ) &&
-	       sirLoadGLProc( "glLinkProgram", &pProcs->glLinkProgram ) &&
-	       sirLoadGLProc( "glGetProgramiv", &pProcs->glGetProgramiv ) &&
-	       sirLoadGLProc( "glGetProgramInfoLog", &pProcs->glGetProgramInfoLog ) &&
-	       sirLoadGLProc( "glUseProgram", &pProcs->glUseProgram ) &&
-	       sirLoadGLProc( "glDeleteProgram", &pProcs->glDeleteProgram ) &&
-	       sirLoadGLProc( "glGetUniformLocation", &pProcs->glGetUniformLocation ) &&
-	       sirLoadGLProc( "glUniformMatrix4fv", &pProcs->glUniformMatrix4fv ) &&
-	       sirLoadGLProc( "glUniform3f", &pProcs->glUniform3f ) &&
-	       sirLoadGLProc( "glUniform1i", &pProcs->glUniform1i ) &&
-	       sirLoadGLProc( "glGenVertexArrays", &pProcs->glGenVertexArrays ) &&
-	       sirLoadGLProc( "glBindVertexArray", &pProcs->glBindVertexArray ) &&
-	       sirLoadGLProc( "glDeleteVertexArrays", &pProcs->glDeleteVertexArrays ) &&
-	       sirLoadGLProc( "glGenBuffers", &pProcs->glGenBuffers ) &&
-	       sirLoadGLProc( "glBindBuffer", &pProcs->glBindBuffer ) &&
-	       sirLoadGLProc( "glBufferData", &pProcs->glBufferData ) &&
-	       sirLoadGLProc( "glDeleteBuffers", &pProcs->glDeleteBuffers ) &&
-	       sirLoadGLProc( "glEnableVertexAttribArray", &pProcs->glEnableVertexAttribArray ) &&
-	       sirLoadGLProc( "glVertexAttribPointer", &pProcs->glVertexAttribPointer );
+	const bool bCore21 =
+	    sirLoadGLProc( "glCreateShader", &pProcs->glCreateShader ) &&
+	    sirLoadGLProc( "glShaderSource", &pProcs->glShaderSource ) &&
+	    sirLoadGLProc( "glCompileShader", &pProcs->glCompileShader ) &&
+	    sirLoadGLProc( "glGetShaderiv", &pProcs->glGetShaderiv ) &&
+	    sirLoadGLProc( "glGetShaderInfoLog", &pProcs->glGetShaderInfoLog ) &&
+	    sirLoadGLProc( "glDeleteShader", &pProcs->glDeleteShader ) &&
+	    sirLoadGLProc( "glCreateProgram", &pProcs->glCreateProgram ) &&
+	    sirLoadGLProc( "glAttachShader", &pProcs->glAttachShader ) &&
+	    sirLoadGLProc( "glBindAttribLocation", &pProcs->glBindAttribLocation ) &&
+	    sirLoadGLProc( "glLinkProgram", &pProcs->glLinkProgram ) &&
+	    sirLoadGLProc( "glGetProgramiv", &pProcs->glGetProgramiv ) &&
+	    sirLoadGLProc( "glGetProgramInfoLog", &pProcs->glGetProgramInfoLog ) &&
+	    sirLoadGLProc( "glUseProgram", &pProcs->glUseProgram ) &&
+	    sirLoadGLProc( "glDeleteProgram", &pProcs->glDeleteProgram ) &&
+	    sirLoadGLProc( "glGetUniformLocation", &pProcs->glGetUniformLocation ) &&
+	    sirLoadGLProc( "glUniformMatrix4fv", &pProcs->glUniformMatrix4fv ) &&
+	    sirLoadGLProc( "glUniform3f", &pProcs->glUniform3f ) &&
+	    sirLoadGLProc( "glUniform1i", &pProcs->glUniform1i ) &&
+	    sirLoadGLProc( "glGenBuffers", &pProcs->glGenBuffers ) &&
+	    sirLoadGLProc( "glBindBuffer", &pProcs->glBindBuffer ) &&
+	    sirLoadGLProc( "glBufferData", &pProcs->glBufferData ) &&
+	    sirLoadGLProc( "glDeleteBuffers", &pProcs->glDeleteBuffers ) &&
+	    sirLoadGLProc( "glEnableVertexAttribArray", &pProcs->glEnableVertexAttribArray ) &&
+	    sirLoadGLProc( "glVertexAttribPointer", &pProcs->glVertexAttribPointer );
+	// VAOs are optional (available on OpenGL 3.0+, not required on OpenGL 2.1).
+	( void )sirLoadGLProc( "glGenVertexArrays", &pProcs->glGenVertexArrays );
+	( void )sirLoadGLProc( "glBindVertexArray", &pProcs->glBindVertexArray );
+	( void )sirLoadGLProc( "glDeleteVertexArrays", &pProcs->glDeleteVertexArrays );
+	return bCore21;
 }
 
 static GLuint sirCompileShader( const sirGLPipelineProcs_t& gl, GLenum eType, const char *pszSource ) noexcept
@@ -162,9 +169,9 @@ static GLuint sirCompileShader( const sirGLPipelineProcs_t& gl, GLenum eType, co
 	return hShader;
 }
 
-static GLuint sirCreateLitProgram( const sirGLPipelineProcs_t& gl ) noexcept
+static GLuint sirCreateLitProgram( const sirGLPipelineProcs_t& gl, bool bUseGLSL330 ) noexcept
 {
-	static const char *s_pszVertexShader =
+	static const char *s_pszVert330 =
 	    "#version 330 core\n"
 	    "layout(location = 0) in vec3 aPos;\n"
 	    "layout(location = 1) in vec3 aNormal;\n"
@@ -179,7 +186,7 @@ static GLuint sirCreateLitProgram( const sirGLPipelineProcs_t& gl ) noexcept
 	    "    vColor = aColor * uTint;\n"
 	    "    gl_Position = uViewProj * uModel * vec4(aPos, 1.0);\n"
 	    "}\n";
-	static const char *s_pszFragmentShader =
+	static const char *s_pszFrag330 =
 	    "#version 330 core\n"
 	    "in vec3 vNormal;\n"
 	    "in vec3 vColor;\n"
@@ -197,12 +204,45 @@ static GLuint sirCreateLitProgram( const sirGLPipelineProcs_t& gl ) noexcept
 	    "    vec3 lit = vColor * (hemi + 0.78 * diff);\n"
 	    "    FragColor = vec4(lit, 1.0);\n"
 	    "}\n";
+	// OpenGL 2.1 / GLSL 1.20 programmable-shader floor (no VAOs or layout qualifiers required).
+	static const char *s_pszVert120 =
+	    "#version 120\n"
+	    "attribute vec3 aPos;\n"
+	    "attribute vec3 aNormal;\n"
+	    "attribute vec3 aColor;\n"
+	    "uniform mat4 uModel;\n"
+	    "uniform mat4 uViewProj;\n"
+	    "uniform vec3 uTint;\n"
+	    "varying vec3 vNormal;\n"
+	    "varying vec3 vColor;\n"
+	    "void main() {\n"
+	    "    vNormal = mat3(uModel) * aNormal;\n"
+	    "    vColor = aColor * uTint;\n"
+	    "    gl_Position = uViewProj * uModel * vec4(aPos, 1.0);\n"
+	    "}\n";
+	static const char *s_pszFrag120 =
+	    "#version 120\n"
+	    "varying vec3 vNormal;\n"
+	    "varying vec3 vColor;\n"
+	    "uniform int uUnlit;\n"
+	    "void main() {\n"
+	    "    if (uUnlit != 0) {\n"
+	    "        gl_FragColor = vec4(vColor, 1.0);\n"
+	    "        return;\n"
+	    "    }\n"
+	    "    vec3 N = normalize(vNormal);\n"
+	    "    vec3 L = normalize(vec3(0.55, 0.85, 0.65));\n"
+	    "    float diff = max(dot(N, L), 0.0);\n"
+	    "    float hemi = 0.25 + 0.20 * (N.y * 0.5 + 0.5);\n"
+	    "    vec3 lit = vColor * (hemi + 0.78 * diff);\n"
+	    "    gl_FragColor = vec4(lit, 1.0);\n"
+	    "}\n";
 
-	const GLuint hVert = sirCompileShader( gl, SIR_GL_VERTEX_SHADER, s_pszVertexShader );
+	const GLuint hVert = sirCompileShader( gl, SIR_GL_VERTEX_SHADER, bUseGLSL330 ? s_pszVert330 : s_pszVert120 );
 	if ( hVert == 0 ) {
 		return 0;
 	}
-	const GLuint hFrag = sirCompileShader( gl, SIR_GL_FRAGMENT_SHADER, s_pszFragmentShader );
+	const GLuint hFrag = sirCompileShader( gl, SIR_GL_FRAGMENT_SHADER, bUseGLSL330 ? s_pszFrag330 : s_pszFrag120 );
 	if ( hFrag == 0 ) {
 		gl.glDeleteShader( hVert );
 		return 0;
@@ -210,6 +250,11 @@ static GLuint sirCreateLitProgram( const sirGLPipelineProcs_t& gl ) noexcept
 	const GLuint hProgram = gl.glCreateProgram();
 	gl.glAttachShader( hProgram, hVert );
 	gl.glAttachShader( hProgram, hFrag );
+	if ( !bUseGLSL330 ) {
+		gl.glBindAttribLocation( hProgram, 0, "aPos" );
+		gl.glBindAttribLocation( hProgram, 1, "aNormal" );
+		gl.glBindAttribLocation( hProgram, 2, "aColor" );
+	}
 	gl.glLinkProgram( hProgram );
 	gl.glDeleteShader( hVert );
 	gl.glDeleteShader( hFrag );
@@ -311,11 +356,11 @@ static double sirMonotonicSeconds( void ) noexcept
 	return ( double )ts.tv_sec + ( double )ts.tv_nsec * 1e-9;
 }
 
-static GLXContext sirCreateBestGLContext( Display *pDisplay, GLXFBConfig chosenConfig ) noexcept
+static GLXContext sirCreateBestGLContext( Display *pDisplay, GLXFBConfig chosenConfig, bool bForceGL21 ) noexcept
 {
 	pfnGlXCreateContextAttribsARB_t pfnCreateAttribs =
 	    ( pfnGlXCreateContextAttribsARB_t )glXGetProcAddressARB( ( const GLubyte * )"glXCreateContextAttribsARB" );
-	if ( pfnCreateAttribs != nullptr ) {
+	if ( !bForceGL21 && pfnCreateAttribs != nullptr ) {
 		static constexpr int s_szVersions[][2] = { { 4, 6 }, { 4, 5 }, { 4, 3 }, { 3, 3 } };
 		int ( *pOldHandler )( Display *, XErrorEvent * ) = XSetErrorHandler( &sirGlxContextErrorHandler );
 		for ( size_t i = 0; i < sizeof( s_szVersions ) / sizeof( s_szVersions[0] ); ++i ) {
@@ -393,7 +438,9 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	XSetWMProtocols( pDisplay, hWindow, &wmDelete, 1 );
 	XMapWindow( pDisplay, hWindow );
 
-	GLXContext hContext = sirCreateBestGLContext( pDisplay, chosenConfig );
+	const char *pszForce21 = getenv( "SIR_GL_FORCE_21" );
+	const bool bForceGL21 = pszForce21 != nullptr && pszForce21[0] == '1';
+	GLXContext hContext = sirCreateBestGLContext( pDisplay, chosenConfig, bForceGL21 );
 	if ( hContext == nullptr || !glXMakeCurrent( pDisplay, hWindow, hContext ) ) {
 		fputs( "SIREngine: cannot activate OpenGL context\n", stderr );
 		if ( hContext != nullptr ) {
@@ -409,7 +456,16 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	const GLubyte *pszVersion = glGetString( GL_VERSION );
 	const char *pszRendererStr = pszRenderer != nullptr ? ( const char * )pszRenderer : "unknown";
 	const char *pszVersionStr = pszVersion != nullptr ? ( const char * )pszVersion : "unknown";
-	printf( "%s OpenGL viewport active: %s (%s)\n", pszWindowPrefix, pszRendererStr, pszVersionStr );
+	int nGlMajor = 2;
+	int nGlMinor = 1;
+	( void )sscanf( pszVersionStr, "%d.%d", &nGlMajor, &nGlMinor );
+	sirGLPipelineProcs_t gl = {};
+	const bool bHasPipeline = sirLoadPipelineProcs( &gl );
+	const bool bSupportsVAO = gl.glGenVertexArrays != nullptr && gl.glBindVertexArray != nullptr && gl.glDeleteVertexArrays != nullptr;
+	const bool bUseGLSL330 = !bForceGL21 && ( nGlMajor > 3 || ( nGlMajor == 3 && nGlMinor >= 3 ) ) && bSupportsVAO;
+	const bool bUseVAO = bUseGLSL330 && bSupportsVAO;
+	printf( "%s OpenGL viewport active: %s (%s | %s)\n", pszWindowPrefix, pszRendererStr, pszVersionStr,
+	        bUseGLSL330 ? "GLSL 330 + VAO" : "GL 2.1 / GLSL 120" );
 	puts( "Controls: Mouse Drag / WASD / Arrows = orbit | Scroll / Q,E = zoom | Tab/N/P = select node | I/J/K/L/U/O = move node | Ctrl+S/F5 = save | G = grid | Space = pause | R = reset | Esc = quit" );
 
 	auto updateTitle = [&]( uint32_t iSelected, const char *pszStatus ) {
@@ -479,15 +535,29 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 		pushGridVert( f, 0.0f, ( float )N_GRID_HALF, rZ, gZ, bZ );
 	}
 
-	sirGLPipelineProcs_t gl = {};
 	GLuint hProgram = 0;
 	GLuint hCubeVAO = 0, hCubeVBO = 0;
 	GLuint hGridVAO = 0, hGridVBO = 0;
 	GLuint hLinkVAO = 0, hLinkVBO = 0;
 	GLint iUniformModel = -1, iUniformViewProj = -1, iUniformTint = -1, iUniformUnlit = -1;
-	const bool bHasPipeline = sirLoadPipelineProcs( &gl );
+	auto bindMeshAttribs = [&]( GLuint hVAO, GLuint hVBO ) {
+		if ( bUseVAO && hVAO != 0 ) {
+			gl.glBindVertexArray( hVAO );
+		} else {
+			gl.glBindBuffer( SIR_GL_ARRAY_BUFFER, hVBO );
+			gl.glEnableVertexAttribArray( 0 );
+			gl.glVertexAttribPointer( 0, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ), ( const void * )0 );
+			gl.glEnableVertexAttribArray( 1 );
+			gl.glVertexAttribPointer( 1, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ), ( const void * )( 3 * sizeof( float ) ) );
+			gl.glEnableVertexAttribArray( 2 );
+			gl.glVertexAttribPointer( 2, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ), ( const void * )( 6 * sizeof( float ) ) );
+		}
+	};
 	if ( bHasPipeline ) {
-		hProgram = sirCreateLitProgram( gl );
+		hProgram = sirCreateLitProgram( gl, bUseGLSL330 );
+		if ( hProgram == 0 && bUseGLSL330 ) {
+			hProgram = sirCreateLitProgram( gl, false );
+		}
 		if ( hProgram != 0 ) {
 			iUniformModel = gl.glGetUniformLocation( hProgram, "uModel" );
 			iUniformViewProj = gl.glGetUniformLocation( hProgram, "uViewProj" );
@@ -495,20 +565,26 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			iUniformUnlit = gl.glGetUniformLocation( hProgram, "uUnlit" );
 
 			auto setupMeshVAO = [&]( GLuint *pVAO, GLuint *pVBO, const float *pVerts, size_t nBytes, GLenum eUsage ) {
-				gl.glGenVertexArrays( 1, pVAO );
 				gl.glGenBuffers( 1, pVBO );
-				gl.glBindVertexArray( *pVAO );
+				if ( bUseVAO ) {
+					gl.glGenVertexArrays( 1, pVAO );
+					gl.glBindVertexArray( *pVAO );
+				}
 				gl.glBindBuffer( SIR_GL_ARRAY_BUFFER, *pVBO );
 				gl.glBufferData( SIR_GL_ARRAY_BUFFER, ( ptrdiff_t )nBytes, pVerts, eUsage );
-				gl.glEnableVertexAttribArray( 0 );
-				gl.glVertexAttribPointer( 0, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ), ( const void * )0 );
-				gl.glEnableVertexAttribArray( 1 );
-				gl.glVertexAttribPointer( 1, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ),
-				                          ( const void * )( 3 * sizeof( float ) ) );
-				gl.glEnableVertexAttribArray( 2 );
-				gl.glVertexAttribPointer( 2, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ),
-				                          ( const void * )( 6 * sizeof( float ) ) );
-				gl.glBindVertexArray( 0 );
+				if ( bUseVAO ) {
+					gl.glEnableVertexAttribArray( 0 );
+					gl.glVertexAttribPointer( 0, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ), ( const void * )0 );
+					gl.glEnableVertexAttribArray( 1 );
+					gl.glVertexAttribPointer( 1, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ),
+					                          ( const void * )( 3 * sizeof( float ) ) );
+					gl.glEnableVertexAttribArray( 2 );
+					gl.glVertexAttribPointer( 2, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ),
+					                          ( const void * )( 6 * sizeof( float ) ) );
+					gl.glBindVertexArray( 0 );
+				} else {
+					gl.glBindBuffer( SIR_GL_ARRAY_BUFFER, 0 );
+				}
 			};
 			setupMeshVAO( &hCubeVAO, &hCubeVBO, s_szCubeVertices, sizeof( s_szCubeVertices ), SIR_GL_STATIC_DRAW );
 			setupMeshVAO( &hGridVAO, &hGridVBO, szGridVertices, sizeof( szGridVertices ), SIR_GL_STATIC_DRAW );
@@ -657,7 +733,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 		glClearColor( 0.07f + ( bSaveFlashOk ? 0.0f : fFlash ), 0.10f + ( bSaveFlashOk ? fFlash : 0.0f ), 0.15f, 1.0f );
 		glClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
 
-		if ( hProgram != 0 && hCubeVAO != 0 ) {
+		if ( hProgram != 0 && hCubeVBO != 0 ) {
 			float szViewProj[16] = {};
 			const float fAspect = nHeight != 0 ? ( float )nWidth / ( float )nHeight : 1.0f;
 			sirBuildOrbitViewProj( fCamYaw, fCamPitch, fCamDist, fAspect, szViewProj );
@@ -673,7 +749,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 
 			// 1. Draw 3D ground grid (unlit)
 			if ( bShowGrid ) {
-				gl.glBindVertexArray( hGridVAO );
+				bindMeshAttribs( hGridVAO, hGridVBO );
 				glDrawArrays( GL_LINES, 0, ( GLsizei )( N_GRID_LINES * 2 ) );
 			}
 
@@ -706,17 +782,17 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				pushLine( pS[0], pS[1], pS[2], pS[0], pS[1] + fAxis, pS[2], 0.25f, 1.0f, 0.35f ); // +Y green
 				pushLine( pS[0], pS[1], pS[2], pS[0], pS[1], pS[2] + fAxis, 0.30f, 0.55f, 1.0f ); // +Z blue
 			}
-			if ( nLinkVerts > 0 && hLinkVAO != 0 ) {
+			if ( nLinkVerts > 0 && hLinkVBO != 0 ) {
 				gl.glBindBuffer( SIR_GL_ARRAY_BUFFER, hLinkVBO );
 				gl.glBufferData( SIR_GL_ARRAY_BUFFER, ( ptrdiff_t )( ( size_t )nLinkVerts * 9 * sizeof( float ) ), szLinks,
 				                 SIR_GL_DYNAMIC_DRAW );
-				gl.glBindVertexArray( hLinkVAO );
+				bindMeshAttribs( hLinkVAO, hLinkVBO );
 				glDrawArrays( GL_LINES, 0, ( GLsizei )nLinkVerts );
 			}
 
 			// 3. Draw lit 3D scene nodes (selected node highlighted)
 			gl.glUniform1i( iUniformUnlit, 0 );
-			gl.glBindVertexArray( hCubeVAO );
+			bindMeshAttribs( hCubeVAO, hCubeVBO );
 			for ( uint32_t iNode = 0; iNode < nNodeCount; ++iNode ) {
 				const sirGLSceneNodeVisual_t& node = pNodes[iNode];
 				const bool bIsSelected = nNodeCount > 1 && iNode == iSelected;
@@ -731,7 +807,11 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				}
 				glDrawArrays( GL_TRIANGLES, 0, 36 );
 			}
-			gl.glBindVertexArray( 0 );
+			if ( bUseVAO ) {
+				gl.glBindVertexArray( 0 );
+			} else {
+				gl.glBindBuffer( SIR_GL_ARRAY_BUFFER, 0 );
+			}
 			gl.glUseProgram( 0 );
 		}
 		glXSwapBuffers( pDisplay, hWindow );

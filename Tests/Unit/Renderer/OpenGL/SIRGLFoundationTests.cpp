@@ -88,8 +88,29 @@ int main( void )
 	caps.nSize = 0;
 	sirGLCheck( sirGLBuildCapabilities( &probe, 4, &caps ) == SIR_GRAPHICS_INVALID_ARGUMENT, "short ABI caps" );
 
+	// OpenGL 2.1+ programmable-shader floor (GLSL 120 -> 460)
+	sirGLProbe_t legacyProbe = {};
+	legacyProbe.nMajor = 2;
+	legacyProbe.nMinor = 0;
+	legacyProbe.nMaximumTextureSize = 2048;
+	memcpy( legacyProbe.szVendor, "Mesa", sizeof( "Mesa" ) );
+	memcpy( legacyProbe.szRenderer, "OpenGL 2.1 GPU", sizeof( "OpenGL 2.1 GPU" ) );
+	sirGLCheck( sirGLValidateProgrammable21( nullptr ) == SIR_GRAPHICS_INVALID_ARGUMENT, "GL21 null probe" );
+	sirGLCheck( sirGLValidateProgrammable21( &legacyProbe ) == SIR_GRAPHICS_UNSUPPORTED, "GL20 rejected" );
+	legacyProbe.nMinor = 1;
+	sirGLCheck( sirGLValidateProgrammable21( &legacyProbe ) == SIR_GRAPHICS_SUCCESS, "GL21 accepted" );
+	sirGLCheck( sirGLShaderProfileForVersion( 2, 1 ) == 120, "GL21 -> GLSL 120" );
+	sirGLCheck( sirGLShaderProfileForVersion( 3, 0 ) == 130, "GL30 -> GLSL 130" );
+	sirGLCheck( sirGLShaderProfileForVersion( 3, 3 ) == 330, "GL33 -> GLSL 330" );
+	sirGLCheck( sirGLShaderProfileForVersion( 4, 6 ) == 460, "GL46 -> GLSL 460" );
+	caps = {};
+	caps.nSize = sizeof( caps );
+	sirGLCheck( sirGLBuildProgrammableCapabilities( &legacyProbe, 1, &caps ) == SIR_GRAPHICS_SUCCESS, "GL21 caps built" );
+	sirGLCheck( caps.nShaderProfile == 120 && caps.nMaximumColorAttachments == 1 && caps.nMaximumBindings == 8,
+	            "GL21 conservative floor limits" );
+
 	if ( s_nFailures == 0 ) {
-		printf( "OpenGL 4.6 foundation capability tests passed\n" );
+		printf( "OpenGL 2.1..4.6 foundation capability tests passed\n" );
 	}
 	return s_nFailures == 0 ? 0 : 1;
 }
