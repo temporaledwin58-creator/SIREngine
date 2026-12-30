@@ -90,10 +90,17 @@ uint32_t SIRFreeListAllocator::classForSize( uint32_t nBytes )
 
 uint32_t SIRFreeListAllocator::lowestSetBit( uint64_t nMask )
 {
-#if defined( _MSC_VER ) && defined( _M_X64 )
+#if defined( _MSC_VER ) && ( defined( _M_X64 ) || defined( _M_ARM64 ) )
 	unsigned long nBit = 0;
 	_BitScanForward64( &nBit, nMask );
 	return ( ( uint32_t )( nBit ) );
+#elif defined( _MSC_VER )
+	unsigned long nBit = 0;
+	if ( _BitScanForward( &nBit, ( unsigned long )( nMask & 0xffffffffull ) ) ) {
+		return ( ( uint32_t )( nBit ) );
+	}
+	_BitScanForward( &nBit, ( unsigned long )( nMask >> 32 ) );
+	return ( ( uint32_t )( nBit + 32 ) );
 #else
 	return ( ( uint32_t )( __builtin_ctzll( nMask ) ) );
 #endif
@@ -164,7 +171,7 @@ bool SIRFreeListAllocator::requiredBytes( uint32_t nBytes, uint32_t nAlignment, 
 uint32_t SIRFreeListAllocator::usedBytes( uint32_t nOffset, uint32_t nBytes, uint32_t nAlignment, uint32_t *pUserOffset ) const
 {
 	uint64_t nUserAddress = 0;
-	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) || ( uint64_t )( nAlignment ) > UINTPTR_MAX ||
+	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) ||
 	     ( uint64_t )( ( ( uintptr_t )( m_pBase ) ) + nOffset + 16 ) > UINTPTR_MAX - ( ( uint64_t )( nAlignment )-1 ) ) {
 		return 0;
 	}
@@ -172,8 +179,7 @@ uint32_t SIRFreeListAllocator::usedBytes( uint32_t nOffset, uint32_t nBytes, uin
 	const uint64_t nUserOffset = nUserAddress - ( ( uintptr_t )( m_pBase ) );
 	const uint64_t nEnd = nUserOffset + nBytes - nOffset;
 	uint64_t nUsed = 0;
-	if ( !SIR_IS_POWER_OF_TWO( 16 ) || ( uint64_t )( 16 ) > UINTPTR_MAX ||
-	     ( uint64_t )( nEnd ) > UINTPTR_MAX - ( ( uint64_t )( 16 ) - 1 ) ) {
+	if ( ( uint64_t )( nEnd ) > UINTPTR_MAX - ( ( uint64_t )( 16 ) - 1 ) ) {
 		return 0;
 	}
 	nUsed = SIR_ALIGN_UP( nEnd, 16 );

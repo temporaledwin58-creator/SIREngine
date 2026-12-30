@@ -62,14 +62,18 @@ SIRVFSMountTable::SIRVFSMountTable( void ) noexcept : SIRVFSMountTable( SIR_VFS_
 }
 
 SIRVFSMountTable::SIRVFSMountTable( uint32_t nMountCapacity, uint32_t nLeaseCapacity ) noexcept
-    : m_szMounts{}, m_szLeases{}, m_nMountCapacity( nMountCapacity ), m_nLeaseCapacity( nLeaseCapacity ), m_nRevision( 1 ),
-      m_nSequence( 0 ), m_nNextToken( 1 )
+    : m_szMounts{}, m_szLeases{}, m_szFreeLeases{}, m_nFreeLeaseCount( 0 ), m_nMountCapacity( nMountCapacity ),
+      m_nLeaseCapacity( nLeaseCapacity ), m_nRevision( 1 ), m_nSequence( 0 ), m_nNextToken( 1 )
 {
 	if ( m_nMountCapacity > SIR_VFS_MAX_MOUNTS ) {
 		m_nMountCapacity = SIR_VFS_MAX_MOUNTS;
 	}
 	if ( m_nLeaseCapacity > SIR_VFS_MAX_LEASES ) {
 		m_nLeaseCapacity = SIR_VFS_MAX_LEASES;
+	}
+	m_nFreeLeaseCount = m_nLeaseCapacity;
+	for ( uint32_t i = 0; i < m_nLeaseCapacity; ++i ) {
+		m_szFreeLeases[i] = m_nLeaseCapacity - 1 - i;
 	}
 }
 
@@ -152,14 +156,19 @@ sirVFSResult_t SIRVFSMountTable::unmount( sirVFSMountHandle_t handle ) noexcept
 	return SIR_VFS_OK;
 }
 
-uint32_t SIRVFSMountTable::findFreeLease( void ) const noexcept
+uint32_t SIRVFSMountTable::popFreeLease( void ) noexcept
 {
-	for ( uint32_t i = 0; i < m_nLeaseCapacity; ++i ) {
-		if ( !m_szLeases[i].bActive ) {
-			return i;
-		}
+	if ( m_nFreeLeaseCount == 0 ) {
+		return m_nLeaseCapacity;
 	}
-	return m_nLeaseCapacity;
+	return m_szFreeLeases[--m_nFreeLeaseCount];
+}
+
+void SIRVFSMountTable::pushFreeLease( uint32_t nIndex ) noexcept
+{
+	if ( m_nFreeLeaseCount < m_nLeaseCapacity ) {
+		m_szFreeLeases[m_nFreeLeaseCount++] = nIndex;
+	}
 }
 
 sirVFSResult_t SIRVFSMountTable::acquireCandidates( const sirVFSPath_t& path, uint32_t nOperation,
@@ -193,11 +202,7 @@ sirVFSResult_t SIRVFSMountTable::acquireCandidates( const sirVFSPath_t& path, ui
 	if ( nMatches == 0 ) {
 		return SIR_VFS_NOT_FOUND;
 	}
-	uint32_t nFree = 0;
-	for ( uint32_t i = 0; i < m_nLeaseCapacity; ++i ) {
-		nFree += !m_szLeases[i].bActive;
-	}
-	if ( nMatches > nFree || m_nNextToken > UINT64_MAX - nMatches ) {
+	if ( nMatches > m_nFreeLeaseCount || m_nNextToken > UINT64_MAX - nMatches ) {
 		return SIR_VFS_NO_CAPACITY;
 	}
 	sirVFSCandidateList_t next = {};
@@ -206,7 +211,7 @@ sirVFSResult_t SIRVFSMountTable::acquireCandidates( const sirVFSPath_t& path, ui
 	for ( uint32_t i = 0; i < nMatches; ++i ) {
 		const uint32_t nIndex = szOrder[i];
 		sirVFSMountSlot_t& slot = m_szMounts[nIndex];
-		const uint32_t nLease = findFreeLease();
+		const uint32_t nLease = popFreeLease();
 		sirVFSLeaseSlot_t& lease = m_szLeases[nLease];
 		lease.nToken = m_nNextToken++;
 		lease.nMountSlot = nIndex;
@@ -236,7 +241,7 @@ sirVFSResult_t SIRVFSMountTable::acquireWriteTarget( const sirVFSPath_t& path, s
 	if ( m_nNextToken == UINT64_MAX ) {
 		return SIR_VFS_NO_CAPACITY;
 	}
-	const uint32_t nLease = findFreeLease();
+	const uint32_t nLease = popFreeLease();
 	if ( nLease == m_nLeaseCapacity ) {
 		return SIR_VFS_NO_CAPACITY;
 	}
@@ -273,7 +278,7 @@ sirVFSResult_t SIRVFSMountTable::retain( sirVFSMountLease_t lease, sirVFSMountCa
 	if ( m_nNextToken == UINT64_MAX ) {
 		return SIR_VFS_NO_CAPACITY;
 	}
-	const uint32_t nLease = findFreeLease();
+	const uint32_t nLease = popFreeLease();
 	if ( nLease == m_nLeaseCapacity ) {
 		return SIR_VFS_NO_CAPACITY;
 	}
@@ -300,6 +305,7 @@ sirVFSResult_t SIRVFSMountTable::release( sirVFSMountLease_t lease ) noexcept
 		sirVFSLeaseSlot_t& record = m_szLeases[i];
 		if ( record.bActive && record.nToken == lease.nToken && record.nMountSlot == lease.nSlot - 1 ) {
 			record.bActive = false;
+			pushFreeLease( i );
 			--slot.nPins;
 			if ( slot.bRetired ) {
 				retireSlot( lease.nSlot - 1 );

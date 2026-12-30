@@ -73,7 +73,7 @@ uint64_t SIRBitmapAllocator::getRequiredMetadataBytes( uint64_t nSegmentBytes, u
 	}
 	uint64_t nStride = 0;
 	const uint64_t nMinimum = nObjectBytes > nAlignment ? nObjectBytes : nAlignment;
-	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) || ( uint64_t )( nAlignment ) > UINTPTR_MAX ||
+	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) ||
 	     ( uint64_t )( nMinimum ) > UINTPTR_MAX - ( ( uint64_t )( nAlignment )-1 ) ) {
 		return 0;
 	}
@@ -100,7 +100,7 @@ bool SIRBitmapAllocator::init( SIRMemorySegment *pSegment, uint32_t nObjectBytes
 		return false;
 	}
 	uint64_t nStride = 0;
-	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) || ( uint64_t )( nAlignment ) > UINTPTR_MAX ||
+	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) ||
 	     ( uint64_t )( nObjectBytes > nAlignment ? nObjectBytes : nAlignment ) > UINTPTR_MAX - ( ( uint64_t )( nAlignment )-1 ) ) {
 		return false;
 	}

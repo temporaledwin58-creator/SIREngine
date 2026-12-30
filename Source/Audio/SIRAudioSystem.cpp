@@ -15,6 +15,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 
 #include <Audio/SIRAudioSystem.h>
 #include <Audio/SIRAudioResources.h>
+#include <Core/Platform/SIRScopedLock.h>
 
 #include <Core/Containers/SIRRawStorage.h>
 #include <limits.h>
@@ -177,6 +178,7 @@ void SIRAudioSystem::markTerminal( sirAudioPlayingSlot_t& slot, sirAudioPlayback
 
 void SIRAudioSystem::applyReleaseResult( const sirAudioCommand_t& command, sirAudioResult_t eResult ) noexcept
 {
+	SIRScopedLock<SIRMutex> guard( m_StateMutex );
 	if ( command.eType != SIR_AUDIO_COMMAND_RELEASE_EMITTER && command.eType != SIR_AUDIO_COMMAND_RELEASE_LISTENER ) {
 		return;
 	}
@@ -225,6 +227,7 @@ sirAudioResult_t SIRAudioSystem::enqueue( sirAudioCommand_t& command, bool bCrit
 sirAudioResult_t SIRAudioSystem::playEvent( uint64_t nEventId, sirAudioEmitterHandle_t hEmitter,
                                             sirAudioPlayingHandle_t& hPlaying ) noexcept
 {
+	SIRScopedLock<SIRMutex> guard( m_StateMutex );
 	hPlaying = {};
 	if ( !m_bInitialized ) {
 		return SIR_AUDIO_NOT_INITIALIZED;
@@ -285,6 +288,7 @@ sirAudioResult_t SIRAudioSystem::playEvent( uint64_t nEventId, sirAudioEmitterHa
 
 sirAudioResult_t SIRAudioSystem::stopEvent( sirAudioPlayingHandle_t hPlaying, sirAudioStopMode_t eMode ) noexcept
 {
+	SIRScopedLock<SIRMutex> guard( m_StateMutex );
 	if ( !isValid( hPlaying ) ) {
 		return SIR_AUDIO_INVALID_HANDLE;
 	}
@@ -401,6 +405,7 @@ sirAudioResult_t SIRAudioSystem::seekPlayingTimeline( sirAudioPlayingHandle_t hP
 
 sirAudioResult_t SIRAudioSystem::registerEmitter( sirAudioEmitterHandle_t& hEmitter ) noexcept
 {
+	SIRScopedLock<SIRMutex> guard( m_StateMutex );
 	hEmitter = {};
 	if ( !m_bInitialized ) {
 		return SIR_AUDIO_NOT_INITIALIZED;
@@ -423,6 +428,7 @@ sirAudioResult_t SIRAudioSystem::registerEmitter( sirAudioEmitterHandle_t& hEmit
 
 sirAudioResult_t SIRAudioSystem::releaseEmitter( sirAudioEmitterHandle_t hEmitter ) noexcept
 {
+	SIRScopedLock<SIRMutex> guard( m_StateMutex );
 	if ( !isValidEmitter( hEmitter ) ) {
 		return SIR_AUDIO_INVALID_HANDLE;
 	}
@@ -456,6 +462,7 @@ sirAudioResult_t SIRAudioSystem::setEmitterAttributes( sirAudioEmitterHandle_t h
 
 sirAudioResult_t SIRAudioSystem::registerListener( sirAudioListenerHandle_t& hListener ) noexcept
 {
+	SIRScopedLock<SIRMutex> guard( m_StateMutex );
 	hListener = {};
 	if ( !m_bInitialized ) {
 		return SIR_AUDIO_NOT_INITIALIZED;
@@ -477,6 +484,7 @@ sirAudioResult_t SIRAudioSystem::registerListener( sirAudioListenerHandle_t& hLi
 
 sirAudioResult_t SIRAudioSystem::releaseListener( sirAudioListenerHandle_t hListener ) noexcept
 {
+	SIRScopedLock<SIRMutex> guard( m_StateMutex );
 	if ( !isValidListener( hListener ) ) {
 		return SIR_AUDIO_INVALID_HANDLE;
 	}
@@ -633,6 +641,7 @@ sirAudioResult_t SIRAudioSystem::stopSnapshot( uint64_t nSnapshotId, sirAudioSto
 
 sirAudioResult_t SIRAudioSystem::getPlaybackState( sirAudioPlayingHandle_t hPlaying, sirAudioPlaybackState_t& eState ) noexcept
 {
+	SIRScopedLock<SIRMutex> guard( m_StateMutex );
 	if ( !isValid( hPlaying ) ) {
 		return SIR_AUDIO_INVALID_HANDLE;
 	}
@@ -685,6 +694,7 @@ bool SIRAudioSystem::applyCompletion( const sirAudioCompletion_t& completion ) n
 
 void SIRAudioSystem::failSubmission( const sirAudioCommand_t& command ) noexcept
 {
+	SIRScopedLock<SIRMutex> guard( m_StateMutex );
 	if ( !isValid( command.hPlaying ) ) {
 		return;
 	}
@@ -709,7 +719,12 @@ void SIRAudioSystem::drainCompletions( void ) noexcept
 		}
 		for ( uint32_t iCompletion = 0; iCompletion < nCount; ++iCompletion ) {
 			const sirAudioCompletion_t& completion = completions[iCompletion];
-			if ( applyCompletion( completion ) && m_LifecycleCallback.pfnNotify != nullptr ) {
+			bool bApplied = false;
+			{
+				SIRScopedLock<SIRMutex> guard( m_StateMutex );
+				bApplied = applyCompletion( completion );
+			}
+			if ( bApplied && m_LifecycleCallback.pfnNotify != nullptr ) {
 				m_LifecycleCallback.pfnNotify( m_LifecycleCallback.pUserData, &completion );
 			}
 		}

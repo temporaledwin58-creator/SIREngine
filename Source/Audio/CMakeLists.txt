@@ -1,9 +1,13 @@
 include("${CMAKE_CURRENT_LIST_DIR}/../../Build/CMake/SIRBuildTreeGuard.cmake")
-add_library(SIRAudio STATIC SIRAudioSystem.cpp SIRAudioResources.cpp)
+add_library(SIRAudio STATIC SIRAudioSystem.cpp SIRAudioResources.cpp OpenAL/SIROpenALBackend.cpp)
 add_library(SIR::Audio ALIAS SIRAudio)
 target_include_directories(SIRAudio PUBLIC "${PROJECT_SOURCE_DIR}/Source" "${PROJECT_SOURCE_DIR}/Build/CMake")
 target_compile_features(SIRAudio PUBLIC cxx_std_17)
 target_link_libraries(SIRAudio PUBLIC SIR::Core)
+if(TARGET SIR::OpenAL)
+    target_link_libraries(SIRAudio PRIVATE SIR::OpenAL)
+    target_compile_definitions(SIRAudio PRIVATE SIR_AUDIO_OPENAL_NATIVE=1)
+endif()
 sir_configure_owned_target(SIRAudio)
 
 # FMOD context lifecycle controller is SDK-free; the licensed native bridge

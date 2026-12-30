@@ -154,8 +154,8 @@ private:
 
 	bool resolve( const void *pMemory, sirSlotLocation_t *pLocation ) const;
 	sirBucketSlab_t *loadSlab( uint32_t nSlab ) const;
-	bool enterProducer( uint32_t nSlab, uint32_t nEpoch );
-	void exitProducer( uint32_t nSlab );
+	bool enterProducer( uint32_t nSlab, uint32_t nEpoch ) const;
+	void exitProducer( uint32_t nSlab ) const;
 	bool fillActive( uint32_t nSeat, uint32_t nClass );
 	bool findSeat( uint32_t *pSeat ) const;
 	void releaseSlot( uint32_t nSlab, uint32_t nSlot );

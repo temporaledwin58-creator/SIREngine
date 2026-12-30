@@ -41,8 +41,9 @@ SIRVulkanDevice::SIRVulkanDevice( void ) noexcept
 
 SIRVulkanDevice::~SIRVulkanDevice( void ) noexcept
 {
-	// The caller must destroy its buffers and wait for GPU users before shutdown.
-	shutdown();
+	// Force native teardown on destruction so VkDevice, VMA, VkInstance, and
+	// the Vulkan loader are never leaked if a caller exits with live handles.
+	( void )shutdownInternal( true );
 }
 
 bool SIRVulkanDevice::loadInstanceDispatch( void ) noexcept
@@ -373,8 +374,21 @@ sirVulkanResult_t SIRVulkanDevice::initialize( const sirVulkanPoolBudget_t *pBud
 
 bool SIRVulkanDevice::shutdown( void ) noexcept
 {
-	if ( m_nLiveBuffers != 0 || m_nLiveImages != 0 || m_nLiveImageViews != 0 || m_nLiveSamplers != 0 || m_nLivePipelines != 0 ) {
+	return shutdownInternal( false );
+}
+
+bool SIRVulkanDevice::shutdownInternal( bool bForce ) noexcept
+{
+	if ( !bForce &&
+	     ( m_nLiveBuffers != 0 || m_nLiveImages != 0 || m_nLiveImageViews != 0 || m_nLiveSamplers != 0 || m_nLivePipelines != 0 ) ) {
 		return false;
+	}
+	if ( bForce ) {
+		m_nLiveBuffers = 0;
+		m_nLiveImages = 0;
+		m_nLiveImageViews = 0;
+		m_nLiveSamplers = 0;
+		m_nLivePipelines = 0;
 	}
 
 	m_bReady = false;

@@ -1,0 +1,803 @@
+/*
+===========================================================================
+SIREngine MPLv2 Source Code
+Copyright (C) 2023-2027 Noah Van Til
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v2. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+This software is provided "as is", without warranty of any kind,
+express or implied, including but not limited to the warranties
+of merchantability, fitness for a particular purpose and noninfringement.
+===========================================================================
+*/
+
+#include <SIRGLWindow.h>
+#include <SIRRuntimeHost.h>
+
+#include <stdio.h>
+
+#if defined( SIR_RUNTIME_GL_WINDOW_AVAILABLE ) && defined( SIR_INPUT_X11_AVAILABLE ) && !defined( _WIN32 )
+#include <GL/gl.h>
+#include <GL/glx.h>
+#include <X11/Xlib.h>
+#include <X11/keysym.h>
+#include <math.h>
+#include <string.h>
+#include <time.h>
+
+typedef GLXContext ( *pfnGlXCreateContextAttribsARB_t )( Display *, GLXFBConfig, GLXContext, Bool, const int * );
+
+typedef GLuint ( *pfnGlCreateShader_t )( GLenum );
+typedef void ( *pfnGlShaderSource_t )( GLuint, GLsizei, const GLchar *const *, const GLint * );
+typedef void ( *pfnGlCompileShader_t )( GLuint );
+typedef void ( *pfnGlGetShaderiv_t )( GLuint, GLenum, GLint * );
+typedef void ( *pfnGlGetShaderInfoLog_t )( GLuint, GLsizei, GLsizei *, GLchar * );
+typedef void ( *pfnGlDeleteShader_t )( GLuint );
+typedef GLuint ( *pfnGlCreateProgram_t )( void );
+typedef void ( *pfnGlAttachShader_t )( GLuint, GLuint );
+typedef void ( *pfnGlLinkProgram_t )( GLuint );
+typedef void ( *pfnGlGetProgramiv_t )( GLuint, GLenum, GLint * );
+typedef void ( *pfnGlGetProgramInfoLog_t )( GLuint, GLsizei, GLsizei *, GLchar * );
+typedef void ( *pfnGlUseProgram_t )( GLuint );
+typedef void ( *pfnGlDeleteProgram_t )( GLuint );
+typedef GLint ( *pfnGlGetUniformLocation_t )( GLuint, const GLchar * );
+typedef void ( *pfnGlUniformMatrix4fv_t )( GLint, GLsizei, GLboolean, const GLfloat * );
+typedef void ( *pfnGlUniform3f_t )( GLint, GLfloat, GLfloat, GLfloat );
+typedef void ( *pfnGlUniform1i_t )( GLint, GLint );
+typedef void ( *pfnGlGenVertexArrays_t )( GLsizei, GLuint * );
+typedef void ( *pfnGlBindVertexArray_t )( GLuint );
+typedef void ( *pfnGlDeleteVertexArrays_t )( GLsizei, const GLuint * );
+typedef void ( *pfnGlGenBuffers_t )( GLsizei, GLuint * );
+typedef void ( *pfnGlBindBuffer_t )( GLenum, GLuint );
+typedef void ( *pfnGlBufferData_t )( GLenum, ptrdiff_t, const void *, GLenum );
+typedef void ( *pfnGlDeleteBuffers_t )( GLsizei, const GLuint * );
+typedef void ( *pfnGlEnableVertexAttribArray_t )( GLuint );
+typedef void ( *pfnGlVertexAttribPointer_t )( GLuint, GLint, GLenum, GLboolean, GLsizei, const void * );
+
+typedef struct sirGLPipelineProcs_s
+{
+	pfnGlCreateShader_t glCreateShader;
+	pfnGlShaderSource_t glShaderSource;
+	pfnGlCompileShader_t glCompileShader;
+	pfnGlGetShaderiv_t glGetShaderiv;
+	pfnGlGetShaderInfoLog_t glGetShaderInfoLog;
+	pfnGlDeleteShader_t glDeleteShader;
+	pfnGlCreateProgram_t glCreateProgram;
+	pfnGlAttachShader_t glAttachShader;
+	pfnGlLinkProgram_t glLinkProgram;
+	pfnGlGetProgramiv_t glGetProgramiv;
+	pfnGlGetProgramInfoLog_t glGetProgramInfoLog;
+	pfnGlUseProgram_t glUseProgram;
+	pfnGlDeleteProgram_t glDeleteProgram;
+	pfnGlGetUniformLocation_t glGetUniformLocation;
+	pfnGlUniformMatrix4fv_t glUniformMatrix4fv;
+	pfnGlUniform3f_t glUniform3f;
+	pfnGlUniform1i_t glUniform1i;
+	pfnGlGenVertexArrays_t glGenVertexArrays;
+	pfnGlBindVertexArray_t glBindVertexArray;
+	pfnGlDeleteVertexArrays_t glDeleteVertexArrays;
+	pfnGlGenBuffers_t glGenBuffers;
+	pfnGlBindBuffer_t glBindBuffer;
+	pfnGlBufferData_t glBufferData;
+	pfnGlDeleteBuffers_t glDeleteBuffers;
+	pfnGlEnableVertexAttribArray_t glEnableVertexAttribArray;
+	pfnGlVertexAttribPointer_t glVertexAttribPointer;
+} sirGLPipelineProcs_t;
+
+static constexpr GLenum SIR_GL_ARRAY_BUFFER = 0x8892;
+static constexpr GLenum SIR_GL_STATIC_DRAW = 0x88E4;
+static constexpr GLenum SIR_GL_DYNAMIC_DRAW = 0x88E8;
+static constexpr GLenum SIR_GL_FRAGMENT_SHADER = 0x8B30;
+static constexpr GLenum SIR_GL_VERTEX_SHADER = 0x8B31;
+static constexpr GLenum SIR_GL_COMPILE_STATUS = 0x8B81;
+static constexpr GLenum SIR_GL_LINK_STATUS = 0x8B82;
+
+static bool s_bGlxContextError = false;
+
+static int sirGlxContextErrorHandler( Display *pDisplay, XErrorEvent *pEvent ) noexcept
+{
+	( void )pDisplay;
+	( void )pEvent;
+	s_bGlxContextError = true;
+	return 0;
+}
+
+template <typename TProc> static bool sirLoadGLProc( const char *pszName, TProc *pOut ) noexcept
+{
+	void ( *pFn )( void ) = glXGetProcAddressARB( ( const GLubyte * )pszName );
+	*pOut = reinterpret_cast<TProc>( pFn );
+	return *pOut != nullptr;
+}
+
+static bool sirLoadPipelineProcs( sirGLPipelineProcs_t *pProcs ) noexcept
+{
+	*pProcs = {};
+	return sirLoadGLProc( "glCreateShader", &pProcs->glCreateShader ) &&
+	       sirLoadGLProc( "glShaderSource", &pProcs->glShaderSource ) &&
+	       sirLoadGLProc( "glCompileShader", &pProcs->glCompileShader ) &&
+	       sirLoadGLProc( "glGetShaderiv", &pProcs->glGetShaderiv ) &&
+	       sirLoadGLProc( "glGetShaderInfoLog", &pProcs->glGetShaderInfoLog ) &&
+	       sirLoadGLProc( "glDeleteShader", &pProcs->glDeleteShader ) &&
+	       sirLoadGLProc( "glCreateProgram", &pProcs->glCreateProgram ) &&
+	       sirLoadGLProc( "glAttachShader", &pProcs->glAttachShader ) &&
+	       sirLoadGLProc( "glLinkProgram", &pProcs->glLinkProgram ) &&
+	       sirLoadGLProc( "glGetProgramiv", &pProcs->glGetProgramiv ) &&
+	       sirLoadGLProc( "glGetProgramInfoLog", &pProcs->glGetProgramInfoLog ) &&
+	       sirLoadGLProc( "glUseProgram", &pProcs->glUseProgram ) &&
+	       sirLoadGLProc( "glDeleteProgram", &pProcs->glDeleteProgram ) &&
+	       sirLoadGLProc( "glGetUniformLocation", &pProcs->glGetUniformLocation ) &&
+	       sirLoadGLProc( "glUniformMatrix4fv", &pProcs->glUniformMatrix4fv ) &&
+	       sirLoadGLProc( "glUniform3f", &pProcs->glUniform3f ) &&
+	       sirLoadGLProc( "glUniform1i", &pProcs->glUniform1i ) &&
+	       sirLoadGLProc( "glGenVertexArrays", &pProcs->glGenVertexArrays ) &&
+	       sirLoadGLProc( "glBindVertexArray", &pProcs->glBindVertexArray ) &&
+	       sirLoadGLProc( "glDeleteVertexArrays", &pProcs->glDeleteVertexArrays ) &&
+	       sirLoadGLProc( "glGenBuffers", &pProcs->glGenBuffers ) &&
+	       sirLoadGLProc( "glBindBuffer", &pProcs->glBindBuffer ) &&
+	       sirLoadGLProc( "glBufferData", &pProcs->glBufferData ) &&
+	       sirLoadGLProc( "glDeleteBuffers", &pProcs->glDeleteBuffers ) &&
+	       sirLoadGLProc( "glEnableVertexAttribArray", &pProcs->glEnableVertexAttribArray ) &&
+	       sirLoadGLProc( "glVertexAttribPointer", &pProcs->glVertexAttribPointer );
+}
+
+static GLuint sirCompileShader( const sirGLPipelineProcs_t& gl, GLenum eType, const char *pszSource ) noexcept
+{
+	const GLuint hShader = gl.glCreateShader( eType );
+	if ( hShader == 0 ) {
+		return 0;
+	}
+	gl.glShaderSource( hShader, 1, &pszSource, nullptr );
+	gl.glCompileShader( hShader );
+	GLint nOk = 0;
+	gl.glGetShaderiv( hShader, SIR_GL_COMPILE_STATUS, &nOk );
+	if ( nOk == 0 ) {
+		char szLog[512] = {};
+		gl.glGetShaderInfoLog( hShader, sizeof( szLog ), nullptr, szLog );
+		fprintf( stderr, "SIREngine: GLSL shader compile error: %s\n", szLog );
+		gl.glDeleteShader( hShader );
+		return 0;
+	}
+	return hShader;
+}
+
+static GLuint sirCreateLitProgram( const sirGLPipelineProcs_t& gl ) noexcept
+{
+	static const char *s_pszVertexShader =
+	    "#version 330 core\n"
+	    "layout(location = 0) in vec3 aPos;\n"
+	    "layout(location = 1) in vec3 aNormal;\n"
+	    "layout(location = 2) in vec3 aColor;\n"
+	    "uniform mat4 uModel;\n"
+	    "uniform mat4 uViewProj;\n"
+	    "uniform vec3 uTint;\n"
+	    "out vec3 vNormal;\n"
+	    "out vec3 vColor;\n"
+	    "void main() {\n"
+	    "    vNormal = mat3(uModel) * aNormal;\n"
+	    "    vColor = aColor * uTint;\n"
+	    "    gl_Position = uViewProj * uModel * vec4(aPos, 1.0);\n"
+	    "}\n";
+	static const char *s_pszFragmentShader =
+	    "#version 330 core\n"
+	    "in vec3 vNormal;\n"
+	    "in vec3 vColor;\n"
+	    "uniform int uUnlit;\n"
+	    "out vec4 FragColor;\n"
+	    "void main() {\n"
+	    "    if (uUnlit != 0) {\n"
+	    "        FragColor = vec4(vColor, 1.0);\n"
+	    "        return;\n"
+	    "    }\n"
+	    "    vec3 N = normalize(vNormal);\n"
+	    "    vec3 L = normalize(vec3(0.55, 0.85, 0.65));\n"
+	    "    float diff = max(dot(N, L), 0.0);\n"
+	    "    float hemi = 0.25 + 0.20 * (N.y * 0.5 + 0.5);\n"
+	    "    vec3 lit = vColor * (hemi + 0.78 * diff);\n"
+	    "    FragColor = vec4(lit, 1.0);\n"
+	    "}\n";
+
+	const GLuint hVert = sirCompileShader( gl, SIR_GL_VERTEX_SHADER, s_pszVertexShader );
+	if ( hVert == 0 ) {
+		return 0;
+	}
+	const GLuint hFrag = sirCompileShader( gl, SIR_GL_FRAGMENT_SHADER, s_pszFragmentShader );
+	if ( hFrag == 0 ) {
+		gl.glDeleteShader( hVert );
+		return 0;
+	}
+	const GLuint hProgram = gl.glCreateProgram();
+	gl.glAttachShader( hProgram, hVert );
+	gl.glAttachShader( hProgram, hFrag );
+	gl.glLinkProgram( hProgram );
+	gl.glDeleteShader( hVert );
+	gl.glDeleteShader( hFrag );
+
+	GLint nLinked = 0;
+	gl.glGetProgramiv( hProgram, SIR_GL_LINK_STATUS, &nLinked );
+	if ( nLinked == 0 ) {
+		char szLog[512] = {};
+		gl.glGetProgramInfoLog( hProgram, sizeof( szLog ), nullptr, szLog );
+		fprintf( stderr, "SIREngine: GLSL program link error: %s\n", szLog );
+		gl.glDeleteProgram( hProgram );
+		return 0;
+	}
+	return hProgram;
+}
+
+static void sirMat4Identity( float out[16] ) noexcept
+{
+	memset( out, 0, sizeof( float ) * 16 );
+	out[0] = out[5] = out[10] = out[15] = 1.0f;
+}
+
+static void sirMat4Multiply( const float a[16], const float b[16], float out[16] ) noexcept
+{
+	float res[16] = {};
+	for ( int col = 0; col < 4; ++col ) {
+		for ( int row = 0; row < 4; ++row ) {
+			res[col * 4 + row] = a[0 * 4 + row] * b[col * 4 + 0] + a[1 * 4 + row] * b[col * 4 + 1] +
+			                     a[2 * 4 + row] * b[col * 4 + 2] + a[3 * 4 + row] * b[col * 4 + 3];
+		}
+	}
+	memcpy( out, res, sizeof( res ) );
+}
+
+static void sirBuildOrbitViewProj( float fYaw, float fPitch, float fDistance, float fAspect, float out[16] ) noexcept
+{
+	const float fFov = 1.04719755f;
+	const float fNear = 0.1f;
+	const float fFar = 100.0f;
+	const float fScale = 1.0f / tanf( fFov * 0.5f );
+
+	float proj[16] = {};
+	proj[0] = fScale / ( fAspect > 0.01f ? fAspect : 1.0f );
+	proj[5] = fScale;
+	proj[10] = -( fFar + fNear ) / ( fFar - fNear );
+	proj[11] = -1.0f;
+	proj[14] = -( 2.0f * fFar * fNear ) / ( fFar - fNear );
+
+	float trans[16] = {};
+	sirMat4Identity( trans );
+	trans[14] = -fDistance;
+
+	const float cx = cosf( fPitch );
+	const float sx = sinf( fPitch );
+	float rotX[16] = { 1, 0, 0, 0, 0, cx, sx, 0, 0, -sx, cx, 0, 0, 0, 0, 1 };
+
+	const float cy = cosf( fYaw );
+	const float sy = sinf( fYaw );
+	float rotY[16] = { cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1 };
+
+	float rot[16] = {};
+	float view[16] = {};
+	sirMat4Multiply( rotX, rotY, rot );
+	sirMat4Multiply( trans, rot, view );
+	sirMat4Multiply( proj, view, out );
+}
+
+static void sirBuildModelMatrix( const float fPos[3], float fScale, float fRotY, float fRotX, float out[16] ) noexcept
+{
+	const float cy = cosf( fRotY );
+	const float sy = sinf( fRotY );
+	float rotY[16] = { cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1 };
+
+	const float cx = cosf( fRotX );
+	const float sx = sinf( fRotX );
+	float rotX[16] = { 1, 0, 0, 0, 0, cx, sx, 0, 0, -sx, cx, 0, 0, 0, 0, 1 };
+
+	float scaleM[16] = {};
+	sirMat4Identity( scaleM );
+	scaleM[0] = scaleM[5] = scaleM[10] = fScale;
+
+	float transM[16] = {};
+	sirMat4Identity( transM );
+	transM[12] = fPos[0];
+	transM[13] = fPos[1];
+	transM[14] = fPos[2];
+
+	float rs[16] = {};
+	float r[16] = {};
+	sirMat4Multiply( rotY, rotX, r );
+	sirMat4Multiply( r, scaleM, rs );
+	sirMat4Multiply( transM, rs, out );
+}
+
+static double sirMonotonicSeconds( void ) noexcept
+{
+	struct timespec ts = {};
+	clock_gettime( CLOCK_MONOTONIC, &ts );
+	return ( double )ts.tv_sec + ( double )ts.tv_nsec * 1e-9;
+}
+
+static GLXContext sirCreateBestGLContext( Display *pDisplay, GLXFBConfig chosenConfig ) noexcept
+{
+	pfnGlXCreateContextAttribsARB_t pfnCreateAttribs =
+	    ( pfnGlXCreateContextAttribsARB_t )glXGetProcAddressARB( ( const GLubyte * )"glXCreateContextAttribsARB" );
+	if ( pfnCreateAttribs != nullptr ) {
+		static constexpr int s_szVersions[][2] = { { 4, 6 }, { 4, 5 }, { 4, 3 }, { 3, 3 } };
+		int ( *pOldHandler )( Display *, XErrorEvent * ) = XSetErrorHandler( &sirGlxContextErrorHandler );
+		for ( size_t i = 0; i < sizeof( s_szVersions ) / sizeof( s_szVersions[0] ); ++i ) {
+			const int szContextAttribs[] = {
+			    0x2091 /* GLX_CONTEXT_MAJOR_VERSION_ARB */, s_szVersions[i][0],
+			    0x2092 /* GLX_CONTEXT_MINOR_VERSION_ARB */, s_szVersions[i][1],
+			    0x9126 /* GLX_CONTEXT_PROFILE_MASK_ARB */,  0x00000001 /* GLX_CONTEXT_CORE_PROFILE_BIT_ARB */,
+			    None };
+			s_bGlxContextError = false;
+			GLXContext hContext = pfnCreateAttribs( pDisplay, chosenConfig, nullptr, True, szContextAttribs );
+			XSync( pDisplay, False );
+			if ( hContext != nullptr && !s_bGlxContextError ) {
+				XSetErrorHandler( pOldHandler );
+				return hContext;
+			}
+			if ( hContext != nullptr ) {
+				glXDestroyContext( pDisplay, hContext );
+			}
+		}
+		XSetErrorHandler( pOldHandler );
+	}
+	return glXCreateNewContext( pDisplay, chosenConfig, GLX_RGBA_TYPE, nullptr, True );
+}
+
+static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount,
+                                     SIRApplication *pApplication, const sirGLViewportCallbacks_t *pCallbacks ) noexcept
+{
+	Display *pDisplay = XOpenDisplay( nullptr );
+	if ( pDisplay == nullptr ) {
+		fputs( "SIREngine: cannot open X11 display for OpenGL window (no DISPLAY)\n", stderr );
+		return 1;
+	}
+
+	const int iScreen = DefaultScreen( pDisplay );
+	static const int szVisualAttribs[] = {
+	    GLX_X_RENDERABLE, True, GLX_DRAWABLE_TYPE, GLX_WINDOW_BIT, GLX_RENDER_TYPE, GLX_RGBA_BIT, GLX_X_VISUAL_TYPE, GLX_TRUE_COLOR,
+	    GLX_RED_SIZE,     8,    GLX_GREEN_SIZE,    8,              GLX_BLUE_SIZE,   8,            GLX_ALPHA_SIZE,    8,
+	    GLX_DEPTH_SIZE,   24,   GLX_DOUBLEBUFFER,  True,           None };
+
+	int nConfigs = 0;
+	GLXFBConfig *pConfigs = glXChooseFBConfig( pDisplay, iScreen, szVisualAttribs, &nConfigs );
+	if ( pConfigs == nullptr || nConfigs == 0 ) {
+		fputs( "SIREngine: no suitable GLX framebuffer config found\n", stderr );
+		XCloseDisplay( pDisplay );
+		return 1;
+	}
+	GLXFBConfig chosenConfig = pConfigs[0];
+	XFree( pConfigs );
+
+	XVisualInfo *pVisual = glXGetVisualFromFBConfig( pDisplay, chosenConfig );
+	if ( pVisual == nullptr ) {
+		fputs( "SIREngine: cannot obtain X11 visual from GLX config\n", stderr );
+		XCloseDisplay( pDisplay );
+		return 1;
+	}
+
+	Window hRoot = RootWindow( pDisplay, pVisual->screen );
+	Colormap hColormap = XCreateColormap( pDisplay, hRoot, pVisual->visual, AllocNone );
+	XSetWindowAttributes swa = {};
+	swa.colormap = hColormap;
+	swa.event_mask = ExposureMask | KeyPressMask | StructureNotifyMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask;
+
+	uint32_t nWidth = 1280;
+	uint32_t nHeight = 720;
+	Window hWindow = XCreateWindow( pDisplay, hRoot, 0, 0, nWidth, nHeight, 0, pVisual->depth, InputOutput, pVisual->visual,
+	                                CWColormap | CWEventMask, &swa );
+	XFree( pVisual );
+	if ( hWindow == 0 ) {
+		XFreeColormap( pDisplay, hColormap );
+		XCloseDisplay( pDisplay );
+		return 1;
+	}
+
+	Atom wmDelete = XInternAtom( pDisplay, "WM_DELETE_WINDOW", False );
+	XSetWMProtocols( pDisplay, hWindow, &wmDelete, 1 );
+	XMapWindow( pDisplay, hWindow );
+
+	GLXContext hContext = sirCreateBestGLContext( pDisplay, chosenConfig );
+	if ( hContext == nullptr || !glXMakeCurrent( pDisplay, hWindow, hContext ) ) {
+		fputs( "SIREngine: cannot activate OpenGL context\n", stderr );
+		if ( hContext != nullptr ) {
+			glXDestroyContext( pDisplay, hContext );
+		}
+		XDestroyWindow( pDisplay, hWindow );
+		XFreeColormap( pDisplay, hColormap );
+		XCloseDisplay( pDisplay );
+		return 1;
+	}
+
+	const GLubyte *pszRenderer = glGetString( GL_RENDERER );
+	const GLubyte *pszVersion = glGetString( GL_VERSION );
+	const char *pszRendererStr = pszRenderer != nullptr ? ( const char * )pszRenderer : "unknown";
+	const char *pszVersionStr = pszVersion != nullptr ? ( const char * )pszVersion : "unknown";
+	printf( "%s OpenGL viewport active: %s (%s)\n", pszWindowPrefix, pszRendererStr, pszVersionStr );
+	puts( "Controls: Mouse Drag / WASD / Arrows = orbit | Scroll / Q,E = zoom | Tab/N/P = select node | I/J/K/L/U/O = move node | Ctrl+S/F5 = save | G = grid | Space = pause | R = reset | Esc = quit" );
+
+	auto updateTitle = [&]( uint32_t iSelected, const char *pszStatus ) {
+		char szTitle[256] = {};
+		const char *pszTag = pszStatus != nullptr ? pszStatus : "";
+		if ( nNodeCount > 0 && iSelected < nNodeCount && pNodes[iSelected].szName[0] != '\0' ) {
+			const sirGLSceneNodeVisual_t& sel = pNodes[iSelected];
+			snprintf( szTitle, sizeof( szTitle ), "%s%s | [%u/%u] %s (%.1f, %.1f, %.1f) - GL %s", pszTag, pszWindowPrefix,
+			          iSelected + 1, nNodeCount, sel.szName, ( double )sel.fPos[0], ( double )sel.fPos[1], ( double )sel.fPos[2],
+			          pszVersionStr );
+		} else {
+			snprintf( szTitle, sizeof( szTitle ), "%s%s - OpenGL %s", pszTag, pszWindowPrefix, pszVersionStr );
+		}
+		XStoreName( pDisplay, hWindow, szTitle );
+	};
+	updateTitle( 0, nullptr );
+
+	// Lit 3D cube: 36 vertices x 9 floats (pos xyz, normal xyz, color rgb)
+	static const float s_szCubeVertices[] = {
+	    // +Z
+	    -0.5f, -0.5f,  0.5f,  0,  0,  1, 1, 1, 1,  0.5f, -0.5f,  0.5f,  0,  0,  1, 1, 1, 1,  0.5f,  0.5f,  0.5f,  0,  0,  1, 1, 1, 1,
+	     0.5f,  0.5f,  0.5f,  0,  0,  1, 1, 1, 1, -0.5f,  0.5f,  0.5f,  0,  0,  1, 1, 1, 1, -0.5f, -0.5f,  0.5f,  0,  0,  1, 1, 1, 1,
+	    // -Z
+	    -0.5f, -0.5f, -0.5f,  0,  0, -1, 1, 1, 1, -0.5f,  0.5f, -0.5f,  0,  0, -1, 1, 1, 1,  0.5f,  0.5f, -0.5f,  0,  0, -1, 1, 1, 1,
+	     0.5f,  0.5f, -0.5f,  0,  0, -1, 1, 1, 1,  0.5f, -0.5f, -0.5f,  0,  0, -1, 1, 1, 1, -0.5f, -0.5f, -0.5f,  0,  0, -1, 1, 1, 1,
+	    // -X
+	    -0.5f,  0.5f,  0.5f, -1,  0,  0, 1, 1, 1, -0.5f,  0.5f, -0.5f, -1,  0,  0, 1, 1, 1, -0.5f, -0.5f, -0.5f, -1,  0,  0, 1, 1, 1,
+	    -0.5f, -0.5f, -0.5f, -1,  0,  0, 1, 1, 1, -0.5f, -0.5f,  0.5f, -1,  0,  0, 1, 1, 1, -0.5f,  0.5f,  0.5f, -1,  0,  0, 1, 1, 1,
+	    // +X
+	     0.5f,  0.5f,  0.5f,  1,  0,  0, 1, 1, 1,  0.5f, -0.5f, -0.5f,  1,  0,  0, 1, 1, 1,  0.5f,  0.5f, -0.5f,  1,  0,  0, 1, 1, 1,
+	     0.5f, -0.5f, -0.5f,  1,  0,  0, 1, 1, 1,  0.5f,  0.5f,  0.5f,  1,  0,  0, 1, 1, 1,  0.5f, -0.5f,  0.5f,  1,  0,  0, 1, 1, 1,
+	    // +Y
+	    -0.5f,  0.5f, -0.5f,  0,  1,  0, 1, 1, 1, -0.5f,  0.5f,  0.5f,  0,  1,  0, 1, 1, 1,  0.5f,  0.5f,  0.5f,  0,  1,  0, 1, 1, 1,
+	     0.5f,  0.5f,  0.5f,  0,  1,  0, 1, 1, 1,  0.5f,  0.5f, -0.5f,  0,  1,  0, 1, 1, 1, -0.5f,  0.5f, -0.5f,  0,  1,  0, 1, 1, 1,
+	    // -Y
+	    -0.5f, -0.5f, -0.5f,  0, -1,  0, 1, 1, 1,  0.5f, -0.5f, -0.5f,  0, -1,  0, 1, 1, 1,  0.5f, -0.5f,  0.5f,  0, -1,  0, 1, 1, 1,
+	     0.5f, -0.5f,  0.5f,  0, -1,  0, 1, 1, 1, -0.5f, -0.5f,  0.5f,  0, -1,  0, 1, 1, 1, -0.5f, -0.5f, -0.5f,  0, -1,  0, 1, 1, 1 };
+
+	// Editor ground grid (-8..8 on X and Z) with colored X (red) and Z (blue) axes
+	constexpr int N_GRID_HALF = 8;
+	constexpr uint32_t N_GRID_LINES = ( uint32_t )( ( N_GRID_HALF * 2 + 1 ) * 2 );
+	float szGridVertices[N_GRID_LINES * 2 * 9] = {};
+	uint32_t nGridFloat = 0;
+	auto pushGridVert = [&]( float x, float y, float z, float r, float g, float b ) {
+		szGridVertices[nGridFloat++] = x;
+		szGridVertices[nGridFloat++] = y;
+		szGridVertices[nGridFloat++] = z;
+		szGridVertices[nGridFloat++] = 0.0f;
+		szGridVertices[nGridFloat++] = 1.0f;
+		szGridVertices[nGridFloat++] = 0.0f;
+		szGridVertices[nGridFloat++] = r;
+		szGridVertices[nGridFloat++] = g;
+		szGridVertices[nGridFloat++] = b;
+	};
+	for ( int i = -N_GRID_HALF; i <= N_GRID_HALF; ++i ) {
+		const float f = ( float )i;
+		const float rX = i == 0 ? 0.85f : 0.22f;
+		const float gX = i == 0 ? 0.28f : 0.28f;
+		const float bX = i == 0 ? 0.28f : 0.36f;
+		pushGridVert( -( float )N_GRID_HALF, 0.0f, f, rX, gX, bX );
+		pushGridVert( ( float )N_GRID_HALF, 0.0f, f, rX, gX, bX );
+
+		const float rZ = i == 0 ? 0.28f : 0.22f;
+		const float gZ = i == 0 ? 0.48f : 0.28f;
+		const float bZ = i == 0 ? 0.90f : 0.36f;
+		pushGridVert( f, 0.0f, -( float )N_GRID_HALF, rZ, gZ, bZ );
+		pushGridVert( f, 0.0f, ( float )N_GRID_HALF, rZ, gZ, bZ );
+	}
+
+	sirGLPipelineProcs_t gl = {};
+	GLuint hProgram = 0;
+	GLuint hCubeVAO = 0, hCubeVBO = 0;
+	GLuint hGridVAO = 0, hGridVBO = 0;
+	GLuint hLinkVAO = 0, hLinkVBO = 0;
+	GLint iUniformModel = -1, iUniformViewProj = -1, iUniformTint = -1, iUniformUnlit = -1;
+	const bool bHasPipeline = sirLoadPipelineProcs( &gl );
+	if ( bHasPipeline ) {
+		hProgram = sirCreateLitProgram( gl );
+		if ( hProgram != 0 ) {
+			iUniformModel = gl.glGetUniformLocation( hProgram, "uModel" );
+			iUniformViewProj = gl.glGetUniformLocation( hProgram, "uViewProj" );
+			iUniformTint = gl.glGetUniformLocation( hProgram, "uTint" );
+			iUniformUnlit = gl.glGetUniformLocation( hProgram, "uUnlit" );
+
+			auto setupMeshVAO = [&]( GLuint *pVAO, GLuint *pVBO, const float *pVerts, size_t nBytes, GLenum eUsage ) {
+				gl.glGenVertexArrays( 1, pVAO );
+				gl.glGenBuffers( 1, pVBO );
+				gl.glBindVertexArray( *pVAO );
+				gl.glBindBuffer( SIR_GL_ARRAY_BUFFER, *pVBO );
+				gl.glBufferData( SIR_GL_ARRAY_BUFFER, ( ptrdiff_t )nBytes, pVerts, eUsage );
+				gl.glEnableVertexAttribArray( 0 );
+				gl.glVertexAttribPointer( 0, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ), ( const void * )0 );
+				gl.glEnableVertexAttribArray( 1 );
+				gl.glVertexAttribPointer( 1, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ),
+				                          ( const void * )( 3 * sizeof( float ) ) );
+				gl.glEnableVertexAttribArray( 2 );
+				gl.glVertexAttribPointer( 2, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ),
+				                          ( const void * )( 6 * sizeof( float ) ) );
+				gl.glBindVertexArray( 0 );
+			};
+			setupMeshVAO( &hCubeVAO, &hCubeVBO, s_szCubeVertices, sizeof( s_szCubeVertices ), SIR_GL_STATIC_DRAW );
+			setupMeshVAO( &hGridVAO, &hGridVBO, szGridVertices, sizeof( szGridVertices ), SIR_GL_STATIC_DRAW );
+			setupMeshVAO( &hLinkVAO, &hLinkVBO, nullptr, 64 * 2 * 9 * sizeof( float ), SIR_GL_DYNAMIC_DRAW );
+		}
+	}
+
+	glEnable( GL_DEPTH_TEST );
+
+	float fCamYaw = 0.55f;
+	float fCamPitch = 0.42f;
+	float fCamDist = nNodeCount > 1 ? 6.5f : 4.2f;
+	bool bPaused = pApplication == nullptr;
+	bool bShowGrid = true;
+	bool bDragging = false;
+	int iLastMouseX = 0;
+	int iLastMouseY = 0;
+	uint32_t iSelected = 0;
+	float fSpin = 0.0f;
+	float fSaveFlashTimer = 0.0f;
+	bool bSaveFlashOk = true;
+
+	bool bRunning = true;
+	const double dStart = sirMonotonicSeconds();
+	double dPrev = dStart;
+	while ( bRunning ) {
+		while ( XPending( pDisplay ) > 0 ) {
+			XEvent event = {};
+			XNextEvent( pDisplay, &event );
+			if ( event.type == ClientMessage && ( Atom )event.xclient.data.l[0] == wmDelete ) {
+				bRunning = false;
+			} else if ( event.type == ConfigureNotify ) {
+				if ( event.xconfigure.width > 0 && event.xconfigure.height > 0 ) {
+					nWidth = ( uint32_t )event.xconfigure.width;
+					nHeight = ( uint32_t )event.xconfigure.height;
+				}
+			} else if ( event.type == ButtonPress ) {
+				if ( event.xbutton.button == Button1 || event.xbutton.button == Button3 ) {
+					bDragging = true;
+					iLastMouseX = event.xbutton.x;
+					iLastMouseY = event.xbutton.y;
+				} else if ( event.xbutton.button == Button4 ) {
+					fCamDist = fCamDist > 1.8f ? fCamDist - 0.55f : 1.8f;
+				} else if ( event.xbutton.button == Button5 ) {
+					fCamDist = fCamDist < 24.0f ? fCamDist + 0.55f : 24.0f;
+				}
+			} else if ( event.type == ButtonRelease ) {
+				if ( event.xbutton.button == Button1 || event.xbutton.button == Button3 ) {
+					bDragging = false;
+				}
+			} else if ( event.type == MotionNotify && bDragging ) {
+				const int nDx = event.xmotion.x - iLastMouseX;
+				const int nDy = event.xmotion.y - iLastMouseY;
+				iLastMouseX = event.xmotion.x;
+				iLastMouseY = event.xmotion.y;
+				fCamYaw += ( float )nDx * 0.008f;
+				fCamPitch += ( float )nDy * 0.008f;
+				if ( fCamPitch > 1.40f ) {
+					fCamPitch = 1.40f;
+				} else if ( fCamPitch < -1.40f ) {
+					fCamPitch = -1.40f;
+				}
+			} else if ( event.type == KeyPress ) {
+				const KeySym key = XLookupKeysym( &event.xkey, 0 );
+				const bool bCtrl = ( event.xkey.state & ControlMask ) != 0;
+				if ( key == XK_Escape ) {
+					bRunning = false;
+				} else if ( ( ( bCtrl && ( key == XK_s || key == XK_S ) ) || key == XK_F5 ) && pCallbacks != nullptr &&
+				            pCallbacks->pfnOnSave != nullptr ) {
+					const bool bSaved = pCallbacks->pfnOnSave( pNodes, nNodeCount, pCallbacks->pUser );
+					fSaveFlashTimer = 0.35f;
+					bSaveFlashOk = bSaved;
+					updateTitle( iSelected, bSaved ? "[SAVED] " : "[SAVE FAILED] " );
+				} else if ( key == XK_a || key == XK_A || key == XK_Left ) {
+					fCamYaw -= 0.14f;
+				} else if ( key == XK_d || key == XK_D || key == XK_Right ) {
+					fCamYaw += 0.14f;
+				} else if ( key == XK_w || key == XK_W || key == XK_Up ) {
+					fCamPitch = fCamPitch < 1.35f ? fCamPitch + 0.10f : 1.35f;
+				} else if ( key == XK_s || key == XK_S || key == XK_Down ) {
+					fCamPitch = fCamPitch > -1.35f ? fCamPitch - 0.10f : -1.35f;
+				} else if ( key == XK_q || key == XK_Q ) {
+					fCamDist = fCamDist > 1.8f ? fCamDist - 0.45f : 1.8f;
+				} else if ( key == XK_e || key == XK_E ) {
+					fCamDist = fCamDist < 24.0f ? fCamDist + 0.45f : 24.0f;
+				} else if ( key == XK_space ) {
+					bPaused = !bPaused;
+				} else if ( key == XK_g || key == XK_G ) {
+					bShowGrid = !bShowGrid;
+				} else if ( ( key == XK_Tab || key == XK_n || key == XK_N ) && nNodeCount > 0 ) {
+					iSelected = ( iSelected + 1 ) % nNodeCount;
+					updateTitle( iSelected, nullptr );
+				} else if ( ( key == XK_p || key == XK_P ) && nNodeCount > 0 ) {
+					iSelected = ( iSelected + nNodeCount - 1 ) % nNodeCount;
+					updateTitle( iSelected, nullptr );
+				} else if ( nNodeCount > 0 && iSelected < nNodeCount &&
+				            ( key == XK_i || key == XK_I || key == XK_k || key == XK_K || key == XK_j || key == XK_J ||
+				              key == XK_l || key == XK_L || key == XK_u || key == XK_U || key == XK_o || key == XK_O ) ) {
+					const float fStep = 0.25f;
+					if ( key == XK_j || key == XK_J ) {
+						pNodes[iSelected].fPos[0] -= fStep;
+					} else if ( key == XK_l || key == XK_L ) {
+						pNodes[iSelected].fPos[0] += fStep;
+					} else if ( key == XK_i || key == XK_I ) {
+						pNodes[iSelected].fPos[2] -= fStep;
+					} else if ( key == XK_k || key == XK_K ) {
+						pNodes[iSelected].fPos[2] += fStep;
+					} else if ( key == XK_u || key == XK_U ) {
+						pNodes[iSelected].fPos[1] += fStep;
+					} else if ( key == XK_o || key == XK_O ) {
+						pNodes[iSelected].fPos[1] -= fStep;
+					}
+					updateTitle( iSelected, nullptr );
+				} else if ( key == XK_r || key == XK_R ) {
+					fCamYaw = 0.55f;
+					fCamPitch = 0.42f;
+					fCamDist = nNodeCount > 1 ? 6.5f : 4.2f;
+				}
+			}
+		}
+
+		const double dNow = sirMonotonicSeconds();
+		const float fDelta = ( float )( dNow - dPrev );
+		dPrev = dNow;
+		if ( !bPaused ) {
+			fSpin += fDelta * 0.75f;
+			if ( pCallbacks != nullptr && pCallbacks->pfnOnFrame != nullptr ) {
+				pCallbacks->pfnOnFrame( dNow - dStart, fDelta, pNodes, nNodeCount, pCallbacks->pUser );
+			}
+		}
+		if ( fSaveFlashTimer > 0.0f ) {
+			fSaveFlashTimer = fSaveFlashTimer > fDelta ? fSaveFlashTimer - fDelta : 0.0f;
+		}
+		if ( pApplication != nullptr && !pApplication->tick( fDelta ) ) {
+			break;
+		}
+
+		glViewport( 0, 0, ( GLsizei )nWidth, ( GLsizei )nHeight );
+		const float fFlash = fSaveFlashTimer > 0.0f ? ( fSaveFlashTimer / 0.35f ) * 0.25f : 0.0f;
+		glClearColor( 0.07f + ( bSaveFlashOk ? 0.0f : fFlash ), 0.10f + ( bSaveFlashOk ? fFlash : 0.0f ), 0.15f, 1.0f );
+		glClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
+
+		if ( hProgram != 0 && hCubeVAO != 0 ) {
+			float szViewProj[16] = {};
+			const float fAspect = nHeight != 0 ? ( float )nWidth / ( float )nHeight : 1.0f;
+			sirBuildOrbitViewProj( fCamYaw, fCamPitch, fCamDist, fAspect, szViewProj );
+
+			gl.glUseProgram( hProgram );
+			gl.glUniformMatrix4fv( iUniformViewProj, 1, GL_FALSE, szViewProj );
+
+			float szIdentity[16] = {};
+			sirMat4Identity( szIdentity );
+			gl.glUniformMatrix4fv( iUniformModel, 1, GL_FALSE, szIdentity );
+			gl.glUniform3f( iUniformTint, 1.0f, 1.0f, 1.0f );
+			gl.glUniform1i( iUniformUnlit, 1 );
+
+			// 1. Draw 3D ground grid (unlit)
+			if ( bShowGrid ) {
+				gl.glBindVertexArray( hGridVAO );
+				glDrawArrays( GL_LINES, 0, ( GLsizei )( N_GRID_LINES * 2 ) );
+			}
+
+			// 2. Draw parent-child hierarchy connection lines + RGB XYZ gizmo on selected node
+			float szLinks[68 * 2 * 9] = {};
+			uint32_t nLinkVerts = 0;
+			auto pushLine = [&]( float ax, float ay, float az, float bx, float by, float bz, float r, float g, float b ) {
+				if ( nLinkVerts + 2 > 136 ) {
+					return;
+				}
+				float *pDst = szLinks + ( size_t )nLinkVerts * 9;
+				pDst[0] = ax; pDst[1] = ay; pDst[2] = az; pDst[3] = 0; pDst[4] = 1; pDst[5] = 0; pDst[6] = r; pDst[7] = g; pDst[8] = b;
+				pDst[9] = bx; pDst[10] = by; pDst[11] = bz; pDst[12] = 0; pDst[13] = 1; pDst[14] = 0; pDst[15] = r; pDst[16] = g; pDst[17] = b;
+				nLinkVerts += 2;
+			};
+			for ( uint32_t iNode = 0; iNode < nNodeCount; ++iNode ) {
+				const uint32_t iParent = pNodes[iNode].nParentIndex;
+				if ( iParent < nNodeCount && iParent != iNode ) {
+					const bool bActiveLink = iNode == iSelected || iParent == iSelected;
+					const float *pA = pNodes[iParent].fPos;
+					const float *pB = pNodes[iNode].fPos;
+					pushLine( pA[0], pA[1], pA[2], pB[0], pB[1], pB[2], bActiveLink ? 1.0f : 0.45f, bActiveLink ? 0.92f : 0.62f,
+					          bActiveLink ? 0.35f : 0.78f );
+				}
+			}
+			if ( nNodeCount > 0 && iSelected < nNodeCount ) {
+				const float *pS = pNodes[iSelected].fPos;
+				const float fAxis = pNodes[iSelected].fScale * 1.15f;
+				pushLine( pS[0], pS[1], pS[2], pS[0] + fAxis, pS[1], pS[2], 1.0f, 0.25f, 0.25f ); // +X red
+				pushLine( pS[0], pS[1], pS[2], pS[0], pS[1] + fAxis, pS[2], 0.25f, 1.0f, 0.35f ); // +Y green
+				pushLine( pS[0], pS[1], pS[2], pS[0], pS[1], pS[2] + fAxis, 0.30f, 0.55f, 1.0f ); // +Z blue
+			}
+			if ( nLinkVerts > 0 && hLinkVAO != 0 ) {
+				gl.glBindBuffer( SIR_GL_ARRAY_BUFFER, hLinkVBO );
+				gl.glBufferData( SIR_GL_ARRAY_BUFFER, ( ptrdiff_t )( ( size_t )nLinkVerts * 9 * sizeof( float ) ), szLinks,
+				                 SIR_GL_DYNAMIC_DRAW );
+				gl.glBindVertexArray( hLinkVAO );
+				glDrawArrays( GL_LINES, 0, ( GLsizei )nLinkVerts );
+			}
+
+			// 3. Draw lit 3D scene nodes (selected node highlighted)
+			gl.glUniform1i( iUniformUnlit, 0 );
+			gl.glBindVertexArray( hCubeVAO );
+			for ( uint32_t iNode = 0; iNode < nNodeCount; ++iNode ) {
+				const sirGLSceneNodeVisual_t& node = pNodes[iNode];
+				const bool bIsSelected = nNodeCount > 1 && iNode == iSelected;
+				const float fScale = bIsSelected ? node.fScale * 1.18f : node.fScale;
+				float szModel[16] = {};
+				sirBuildModelMatrix( node.fPos, fScale, fSpin + ( float )iNode * 0.35f, fSpin * 0.4f, szModel );
+				gl.glUniformMatrix4fv( iUniformModel, 1, GL_FALSE, szModel );
+				if ( bIsSelected ) {
+					gl.glUniform3f( iUniformTint, 1.0f, 0.94f, 0.45f );
+				} else {
+					gl.glUniform3f( iUniformTint, node.fColor[0], node.fColor[1], node.fColor[2] );
+				}
+				glDrawArrays( GL_TRIANGLES, 0, 36 );
+			}
+			gl.glBindVertexArray( 0 );
+			gl.glUseProgram( 0 );
+		}
+		glXSwapBuffers( pDisplay, hWindow );
+	}
+
+	if ( bHasPipeline ) {
+		if ( hLinkVBO != 0 ) {
+			gl.glDeleteBuffers( 1, &hLinkVBO );
+		}
+		if ( hLinkVAO != 0 ) {
+			gl.glDeleteVertexArrays( 1, &hLinkVAO );
+		}
+		if ( hGridVBO != 0 ) {
+			gl.glDeleteBuffers( 1, &hGridVBO );
+		}
+		if ( hGridVAO != 0 ) {
+			gl.glDeleteVertexArrays( 1, &hGridVAO );
+		}
+		if ( hCubeVBO != 0 ) {
+			gl.glDeleteBuffers( 1, &hCubeVBO );
+		}
+		if ( hCubeVAO != 0 ) {
+			gl.glDeleteVertexArrays( 1, &hCubeVAO );
+		}
+		if ( hProgram != 0 ) {
+			gl.glDeleteProgram( hProgram );
+		}
+	}
+
+	glXMakeCurrent( pDisplay, None, nullptr );
+	glXDestroyContext( pDisplay, hContext );
+	XDestroyWindow( pDisplay, hWindow );
+	XFreeColormap( pDisplay, hColormap );
+	XCloseDisplay( pDisplay );
+	return 0;
+}
+
+int sirRunOpenGLWindow( SIRApplication& application, SIRRuntimeHost& runtime, const sirGLViewportCallbacks_t *pCallbacks ) noexcept
+{
+	if ( !runtime.registerInto( application ) || !application.initialize() ) {
+		fputs( "SIREngine: cannot initialize integrated runtime\n", stderr );
+		return 1;
+	}
+	sirGLSceneNodeVisual_t defaultNode = { { 0.0f, 0.75f, 0.0f }, 1.15f, { 0.24f, 0.78f, 0.94f }, UINT32_MAX, "RootCube" };
+	const int nResult = sirRunOpenGLViewportCore( "SIREngine " SIR_VERSION, &defaultNode, 1, &application, pCallbacks );
+	application.shutdown();
+	return nResult;
+}
+
+int sirRunOpenGLSceneViewport( const char *pszTitle, sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount,
+                               const sirGLViewportCallbacks_t *pCallbacks ) noexcept
+{
+	return sirRunOpenGLViewportCore( pszTitle != nullptr ? pszTitle : "SIREditor", pNodes, nNodeCount, nullptr, pCallbacks );
+}
+#else
+int sirRunOpenGLWindow( SIRApplication& application, SIRRuntimeHost& runtime, const sirGLViewportCallbacks_t *pCallbacks ) noexcept
+{
+	( void )application;
+	( void )runtime;
+	( void )pCallbacks;
+	fputs( "SIREngine: OpenGL window backend unavailable on this build\n", stderr );
+	return 1;
+}
+
+int sirRunOpenGLSceneViewport( const char *pszTitle, sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount,
+                               const sirGLViewportCallbacks_t *pCallbacks ) noexcept
+{
+	( void )pszTitle;
+	( void )pNodes;
+	( void )nNodeCount;
+	( void )pCallbacks;
+	fputs( "SIREditor: OpenGL viewport unavailable on this build\n", stderr );
+	return 1;
+}
+#endif

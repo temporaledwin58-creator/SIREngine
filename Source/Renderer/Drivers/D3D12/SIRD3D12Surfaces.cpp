@@ -257,7 +257,14 @@ sirGraphicsResult_t SIRD3D12Surfaces::resizeSurface( sirGraphicsHandle_t hSurfac
 	}
 	if ( native.pWindow != pSlot->hWindow ) {
 		pSlot->pSwapchain.Reset();
-		return createSwapchain( *pSlot, native, present );
+		const sirGraphicsResult_t eCreate = createSwapchain( *pSlot, native, present );
+		if ( eCreate != SIR_GRAPHICS_SUCCESS ) {
+			pSlot->hWindow = nullptr;
+		}
+		return eCreate;
+	}
+	if ( pSlot->pSwapchain == nullptr ) {
+		return SIR_GRAPHICS_DRIVER_ERROR;
 	}
 	const DXGI_FORMAT eFormat = sirD3D12SurfaceFormat( present.eFormat );
 	const UINT nFlags = present.bAllowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;

@@ -332,7 +332,12 @@ sirFileResult_t SIRPlatformFile::flush( void ) const noexcept
 	if ( !isOpen() ) {
 		return SIR_FILE_CLOSED;
 	}
-	return fsync( ( int )m_nNativeHandle ) == 0 ? SIR_FILE_OK : sirFileErrorLinux( errno );
+	while ( fsync( ( int )m_nNativeHandle ) != 0 ) {
+		if ( errno != EINTR ) {
+			return sirFileErrorLinux( errno );
+		}
+	}
+	return SIR_FILE_OK;
 }
 
 sirFileResult_t SIRPlatformFile::truncate( uint64_t nBytes ) noexcept
@@ -346,7 +351,12 @@ sirFileResult_t SIRPlatformFile::truncate( uint64_t nBytes ) noexcept
 	if ( nBytes > ( uint64_t )INT64_MAX ) {
 		return SIR_FILE_OUT_OF_RANGE;
 	}
-	return ftruncate( ( int )m_nNativeHandle, ( off_t )nBytes ) == 0 ? SIR_FILE_OK : sirFileErrorLinux( errno );
+	while ( ftruncate( ( int )m_nNativeHandle, ( off_t )nBytes ) != 0 ) {
+		if ( errno != EINTR ) {
+			return sirFileErrorLinux( errno );
+		}
+	}
+	return SIR_FILE_OK;
 }
 
 sirFileResult_t SIRPlatformFile::getInfo( const char *pszUtf8Path, sirFileInfo_t *pInfo ) noexcept

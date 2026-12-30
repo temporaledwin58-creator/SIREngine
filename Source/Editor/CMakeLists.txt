@@ -18,9 +18,17 @@ target_include_directories(SIREditorAuthoring PUBLIC "${PROJECT_SOURCE_DIR}/Sour
 target_link_libraries(SIREditorAuthoring PUBLIC SIR::Core)
 sir_configure_owned_target(SIREditorAuthoring)
 
-# Native SIREditor process; the graphical UI subsystem will be linked here.
-add_executable(SIREditor Main.cpp)
-target_link_libraries(SIREditor PRIVATE SIR::EditorAuthoring SIR::UI)
+# Native SIREditor process with integrated 3D OpenGL scene viewport.
+add_executable(SIREditor Main.cpp ../SIRGLWindow.cpp ../SIRRuntimeHost.cpp)
+target_link_libraries(SIREditor PRIVATE SIR::EditorAuthoring SIR::UI SIR::Audio SIR::Graphics SIR::Resources)
+if(UNIX AND NOT APPLE)
+    find_package(OpenGL QUIET)
+    find_package(X11 QUIET)
+    if(OpenGL_FOUND AND X11_FOUND AND TARGET OpenGL::GL AND TARGET X11::X11)
+        target_link_libraries(SIREditor PRIVATE OpenGL::GL X11::X11)
+        target_compile_definitions(SIREditor PRIVATE SIR_RUNTIME_GL_WINDOW_AVAILABLE=1)
+    endif()
+endif()
 target_compile_definitions(SIREditor PRIVATE SIR_VERSION="${PROJECT_VERSION}")
 sir_configure_owned_target(SIREditor)
 

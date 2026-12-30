@@ -93,6 +93,7 @@ sirGraphicsResult_t SIRD3D11Device::queryPipelineModelCaps( sirGraphicsPipelineM
 	caps.nDeviceGeneration = m_nDeviceGeneration;
 	caps.nModel = eModel;
 	caps.nExecutionModel = SIR_GRAPHICS_EXECUTION_STATEFUL_SERIAL;
+	caps.nRequiredFeatureMask = SIR_GRAPHICS_FEATURE_GRAPHICS;
 	caps.nQueueMask = m_profile.nDirectQueueMask;
 	caps.nShaderFormatMask = 1U << ( SIR_GRAPHICS_SHADER_DXBC - 1U );
 	caps.nShaderStageMask = SIR_GRAPHICS_STAGE_VERTEX | SIR_GRAPHICS_STAGE_FRAGMENT;
@@ -102,9 +103,7 @@ sirGraphicsResult_t SIRD3D11Device::queryPipelineModelCaps( sirGraphicsPipelineM
 	if ( ( m_profile.nEnabledFeatures & SIR_GRAPHICS_FEATURE_TESSELLATION ) != 0 ) {
 		caps.nShaderStageMask |= SIR_GRAPHICS_STAGE_TESS_CONTROL | SIR_GRAPHICS_STAGE_TESS_EVALUATION;
 	}
-	if ( ( m_profile.nEnabledFeatures & SIR_GRAPHICS_FEATURE_COMPUTE ) != 0 ) {
-		caps.nShaderStageMask |= SIR_GRAPHICS_STAGE_COMPUTE;
-	}
+	caps.nMaximumVertexAttributes = 16U;
 	caps.nMaximumTextureUnits = m_profile.nMaximumShaderResourceSlots;
 	caps.nMaximumBindings = m_profile.nMaximumShaderResourceSlots;
 	caps.nMaximumColorAttachments = m_profile.nMaximumColorTargets;

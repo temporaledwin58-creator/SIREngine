@@ -25,6 +25,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 // clang-format on
 
 #include <Core/Jobs/SIRTaskTypes.h>
+#include <Core/Platform/SIRAtomic.h>
 #include <Core/Platform/SIRSync.h>
 #include <Core/Platform/SIRThread.h>
 #include <thread>
@@ -32,6 +33,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 class SIRMemoryManager;
 typedef struct sirTaskSlot_s sirTaskSlot_t;
 typedef struct sirTaskEdge_s sirTaskEdge_t;
+typedef struct sirTaskLockFreeDeque_s sirTaskLockFreeDeque_t;
 typedef struct sirTaskQueue_s
 {
 	uint32_t nHead[3];
@@ -60,10 +62,11 @@ typedef struct sirTaskSchedulerStats_s
 	uint32_t nAwaitingProvider;
 } sirTaskSchedulerStats_t;
 
-// Core executor with bounded task/prerequisite storage and worker-local queues.
-// The memory manager supplies all storage during initialization; task and
-// dependency hot paths do not allocate. Queue manipulation is serialized by
-// m_Mutex, including local pops and steals (not a lock-free deque).
+// Core executor with bounded task/prerequisite storage and lock-free
+// per-worker Chase-Lev work-stealing deques. The memory manager supplies all
+// storage during initialization; task and dependency hot paths do not allocate.
+// Worker local pops and cross-worker steals run lock-free without m_Mutex;
+// global ingress and dependency graph updates remain serialized by m_Mutex.
 // Release terminal handles to recycle their generation-checked slots.
 class SIRTaskScheduler
 {
@@ -114,9 +117,10 @@ private:
 	bool isCurrentHandleLocked( sirTaskHandle_t task ) const noexcept;
 	void enqueueLocked( uint32_t nSlot ) noexcept;
 	uint32_t dequeueLocked( sirTaskExecutor_t eExecutor, uint32_t nWorker = UINT32_MAX ) noexcept;
+	uint32_t tryClaimLockFree( uint32_t nWorker ) noexcept;
 	uint32_t dequeueQueueLocked( sirTaskQueue_t& queue, bool bFromTail ) noexcept;
 	uint32_t selectPriorityLocked( sirTaskQueue_t& queue ) noexcept;
-	void removeLocked( uint32_t nSlot ) noexcept;
+	bool removeLocked( uint32_t nSlot ) noexcept;
 	void finishTask( uint32_t nSlot, sirTaskResult_t eResult ) noexcept;
 	void finishTaskLocked( uint32_t nSlot, sirTaskResult_t eResult ) noexcept;
 	uint32_t pumpExecutor( sirTaskExecutor_t eExecutor, uint32_t nMaximumTasks ) noexcept;
@@ -131,6 +135,7 @@ private:
 	sirTaskSlot_t *m_pSlots;
 	sirTaskEdge_t *m_pEdges;
 	sirTaskQueue_t *m_pLocalQueues;
+	sirTaskLockFreeDeque_t *m_pLocalDeques;
 	sirTaskWorkerContext_t *m_pWorkerContexts;
 	SIRThread *m_pWorkers;
 	std::thread::id m_OwnerThread;
@@ -142,14 +147,14 @@ private:
 	uint32_t m_nDependencyCapacity;
 	uint32_t m_nTaskCapacity;
 	uint32_t m_nWorkerCount;
-	uint32_t m_nReadyCpu;
+	SIRAtomic<uint32_t> m_nReadyCpu;
 	uint32_t m_nActive;
 	uint32_t m_nPendingProviders;
 	uint32_t m_nExecutingProviders;
 	uint64_t m_nSubmitted;
 	uint64_t m_nExecuted;
-	uint64_t m_nStealAttempts;
-	uint64_t m_nStealSucceeded;
+	SIRAtomic<uint64_t> m_nStealAttempts;
+	SIRAtomic<uint64_t> m_nStealSucceeded;
 	bool m_bInitialized;
 	bool m_bClosing;
 	bool m_bEverInitialized;

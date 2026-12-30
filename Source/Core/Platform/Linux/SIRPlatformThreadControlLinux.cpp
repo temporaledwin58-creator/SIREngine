@@ -62,17 +62,36 @@ sirThreadControlResult_t SIRPlatformThreadControl::setCurrentAffinity( const sir
 	if ( rAffinity.nMask == 0 ) {
 		return SIR_THREAD_CONTROL_INVALID_ARGUMENT;
 	}
-	if ( rAffinity.nGroup != 0 ) {
+	const uint64_t nBaseCpu = ( uint64_t )rAffinity.nGroup * 64ULL;
+	const uint64_t nRequiredCpus = nBaseCpu + 64ULL;
+	if ( nRequiredCpus <= ( uint64_t )CPU_SETSIZE ) {
+		cpu_set_t cpus;
+		CPU_ZERO( &cpus );
+		for ( uint32_t i = 0; i < 64; ++i ) {
+			if ( ( rAffinity.nMask & ( 1ULL << i ) ) != 0 ) {
+				CPU_SET( ( size_t )( nBaseCpu + i ), &cpus );
+			}
+		}
+		return sirThreadResultFromErrno( pthread_setaffinity_np( pthread_self(), sizeof( cpus ), &cpus ) );
+	}
+	if ( nRequiredCpus > 65536ULL ) {
 		return SIR_THREAD_CONTROL_UNSUPPORTED;
 	}
-	cpu_set_t cpus;
-	CPU_ZERO( &cpus );
+	const int nCount = ( int )nRequiredCpus;
+	cpu_set_t *pCpus = CPU_ALLOC( nCount );
+	if ( pCpus == nullptr ) {
+		return SIR_THREAD_CONTROL_OS_ERROR;
+	}
+	const size_t nBytes = CPU_ALLOC_SIZE( nCount );
+	CPU_ZERO_S( nBytes, pCpus );
 	for ( uint32_t i = 0; i < 64; ++i ) {
 		if ( ( rAffinity.nMask & ( 1ULL << i ) ) != 0 ) {
-			CPU_SET( i, &cpus );
+			CPU_SET_S( ( size_t )( nBaseCpu + i ), nBytes, pCpus );
 		}
 	}
-	return sirThreadResultFromErrno( pthread_setaffinity_np( pthread_self(), sizeof( cpus ), &cpus ) );
+	const int nResult = pthread_setaffinity_np( pthread_self(), nBytes, pCpus );
+	CPU_FREE( pCpus );
+	return sirThreadResultFromErrno( nResult );
 }
 
 sirThreadControlResult_t SIRPlatformThreadControl::getCurrentAffinity( sirThreadAffinity_t *pAffinity ) noexcept
@@ -80,24 +99,43 @@ sirThreadControlResult_t SIRPlatformThreadControl::getCurrentAffinity( sirThread
 	if ( pAffinity == nullptr ) {
 		return SIR_THREAD_CONTROL_INVALID_ARGUMENT;
 	}
-	cpu_set_t cpus;
-	CPU_ZERO( &cpus );
-	const int nResult = pthread_getaffinity_np( pthread_self(), sizeof( cpus ), &cpus );
+	long nConfigured = sysconf( _SC_NPROCESSORS_CONF );
+	if ( nConfigured < ( long )CPU_SETSIZE ) {
+		nConfigured = ( long )CPU_SETSIZE;
+	}
+	if ( nConfigured > 65536 ) {
+		nConfigured = 65536;
+	}
+	const int nCount = ( int )nConfigured;
+	cpu_set_t *pCpus = CPU_ALLOC( nCount );
+	if ( pCpus == nullptr ) {
+		return SIR_THREAD_CONTROL_OS_ERROR;
+	}
+	const size_t nBytes = CPU_ALLOC_SIZE( nCount );
+	CPU_ZERO_S( nBytes, pCpus );
+	const int nResult = pthread_getaffinity_np( pthread_self(), nBytes, pCpus );
 	if ( nResult != 0 ) {
+		CPU_FREE( pCpus );
 		return sirThreadResultFromErrno( nResult );
 	}
-	for ( uint32_t i = 64; i < ( uint32_t )CPU_SETSIZE; ++i ) {
-		if ( CPU_ISSET( i, &cpus ) ) {
+	sirThreadAffinity_t affinity{};
+	bool bHasGroup = false;
+	for ( int i = 0; i < nCount; ++i ) {
+		if ( !CPU_ISSET_S( ( size_t )i, nBytes, pCpus ) ) {
+			continue;
+		}
+		const uint16_t nGroup = ( uint16_t )( ( uint32_t )i / 64U );
+		const uint32_t nBit = ( uint32_t )i % 64U;
+		if ( !bHasGroup ) {
+			affinity.nGroup = nGroup;
+			bHasGroup = true;
+		} else if ( affinity.nGroup != nGroup ) {
+			CPU_FREE( pCpus );
 			return SIR_THREAD_CONTROL_UNSUPPORTED;
 		}
+		affinity.nMask |= 1ULL << nBit;
 	}
-	sirThreadAffinity_t affinity{};
-	for ( uint32_t i = 0; i < 64; ++i ) {
-		if ( CPU_ISSET( i, &cpus ) ) {
-			affinity.nMask |= 1ULL << i;
-		}
-	}
-	affinity.nGroup = 0;
+	CPU_FREE( pCpus );
 	*pAffinity = affinity;
 	return SIR_THREAD_CONTROL_OK;
 }

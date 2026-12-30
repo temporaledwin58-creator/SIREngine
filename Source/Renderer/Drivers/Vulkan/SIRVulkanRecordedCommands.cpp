@@ -433,7 +433,7 @@ sirVulkanResult_t SIRVulkanDevice::submitRecordedCommands( const sirVulkanRecord
 		before.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 		before.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 		before.image = command.pImage->hImage;
-		before.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		before.subresourceRange.aspectMask = sirVulkanImageAspectMask( command.pImage->eFormat );
 		before.subresourceRange.baseMipLevel = copy.nMip;
 		before.subresourceRange.levelCount = 1;
 		before.subresourceRange.baseArrayLayer = copy.nLayer;
@@ -449,7 +449,7 @@ sirVulkanResult_t SIRVulkanDevice::submitRecordedCommands( const sirVulkanRecord
 		region.bufferOffset = copy.nBufferOffset;
 		region.bufferRowLength = copy.nBufferRowLength;
 		region.bufferImageHeight = copy.nBufferImageHeight;
-		region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		region.imageSubresource.aspectMask = sirVulkanImageAspectMask( command.pImage->eFormat );
 		region.imageSubresource.mipLevel = copy.nMip;
 		region.imageSubresource.baseArrayLayer = copy.nLayer;
 		region.imageSubresource.layerCount = 1;

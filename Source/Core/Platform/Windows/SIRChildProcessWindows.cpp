@@ -93,32 +93,43 @@ sirChildProcessResult_t SIRChildProcess::start( const sirChildProcessLaunch_t& r
 	     ( rLaunch.pszWorkingDirectory != nullptr && rLaunch.pszWorkingDirectory[0] == '\0' ) ) {
 		return SIR_CHILD_PROCESS_INVALID_ARGUMENT;
 	}
-	wchar_t szExecutable[32768] = {};
-	wchar_t szCommand[32768] = {};
-	wchar_t szArgument[32768] = {};
-	wchar_t szWorkingDirectory[32768] = {};
+	HANDLE hHeap = GetProcessHeap();
+	wchar_t *pBuffers = ( wchar_t * )HeapAlloc( hHeap, HEAP_ZERO_MEMORY, sizeof( wchar_t ) * 32768 * 4 );
+	if ( pBuffers == nullptr ) {
+		return SIR_CHILD_PROCESS_OS_ERROR;
+	}
+	wchar_t *szExecutable = pBuffers;
+	wchar_t *szCommand = pBuffers + 32768;
+	wchar_t *szArgument = pBuffers + 32768 * 2;
+	wchar_t *szWorkingDirectory = pBuffers + 32768 * 3;
 	if ( !sirConvertProcessUtf8( rLaunch.pszExecutable, szExecutable, 32768 ) ) {
+		HeapFree( hHeap, 0, pBuffers );
 		return SIR_CHILD_PROCESS_INVALID_ARGUMENT;
 	}
 	if ( rLaunch.pszWorkingDirectory != nullptr && !sirConvertProcessUtf8( rLaunch.pszWorkingDirectory, szWorkingDirectory, 32768 ) ) {
+		HeapFree( hHeap, 0, pBuffers );
 		return SIR_CHILD_PROCESS_INVALID_ARGUMENT;
 	}
 	const wchar_t *pszCwd = rLaunch.pszWorkingDirectory == nullptr ? nullptr : szWorkingDirectory;
 	size_t nCursor = 0;
 	if ( !sirAppendProcessArgument( szCommand, 32768, &nCursor, szExecutable ) ) {
+		HeapFree( hHeap, 0, pBuffers );
 		return SIR_CHILD_PROCESS_INVALID_ARGUMENT;
 	}
 	for ( uint32_t i = 0; i < rLaunch.nArgumentCount; ++i ) {
 		if ( rLaunch.ppszArguments[i] == nullptr || !sirConvertProcessUtf8( rLaunch.ppszArguments[i], szArgument, 32768 ) ||
 		     !sirAppendProcessCharacter( szCommand, 32768, &nCursor, L' ' ) ||
 		     !sirAppendProcessArgument( szCommand, 32768, &nCursor, szArgument ) ) {
+			HeapFree( hHeap, 0, pBuffers );
 			return SIR_CHILD_PROCESS_INVALID_ARGUMENT;
 		}
 	}
 	STARTUPINFOW startup{};
 	startup.cb = sizeof( startup );
 	PROCESS_INFORMATION process{};
-	if ( !CreateProcessW( szExecutable, szCommand, nullptr, nullptr, FALSE, 0, nullptr, pszCwd, &startup, &process ) ) {
+	const BOOL bCreated = CreateProcessW( szExecutable, szCommand, nullptr, nullptr, FALSE, 0, nullptr, pszCwd, &startup, &process );
+	HeapFree( hHeap, 0, pBuffers );
+	if ( !bCreated ) {
 		return SIR_CHILD_PROCESS_SPAWN_FAILED;
 	}
 	CloseHandle( process.hThread );

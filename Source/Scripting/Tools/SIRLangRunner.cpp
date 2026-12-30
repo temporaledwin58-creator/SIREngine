@@ -150,6 +150,27 @@ static bool sirLangRunParseArgument( const char *pszValue, sirLangValueKind_t eT
 		} else {
 			return false;
 		}
+	} else if ( eType == SIR_LANG_VALUE_F32 || eType == SIR_LANG_VALUE_F64 ) {
+		if ( *pszValue == '\0' ) {
+			return false;
+		}
+		errno = 0;
+		char *pszEnd = nullptr;
+		if ( eType == SIR_LANG_VALUE_F32 ) {
+			const float fVal = strtof( pszValue, &pszEnd );
+			if ( errno == ERANGE || pszEnd == pszValue || *pszEnd != '\0' ) {
+				return false;
+			}
+			uint32_t nLow = 0;
+			memcpy( &nLow, &fVal, sizeof( nLow ) );
+			nBits = ( uint64_t )nLow;
+		} else {
+			const double dVal = strtod( pszValue, &pszEnd );
+			if ( errno == ERANGE || pszEnd == pszValue || *pszEnd != '\0' ) {
+				return false;
+			}
+			memcpy( &nBits, &dVal, sizeof( nBits ) );
+		}
 	} else {
 		const uint32_t nWidth = sirLangRunIntegerWidth( eType );
 		if ( nWidth == 0 ) {

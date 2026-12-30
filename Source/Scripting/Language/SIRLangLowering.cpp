@@ -14,12 +14,16 @@ of merchantability, fitness for a particular purpose and noninfringement.
 */
 
 #include <Scripting/Language/SIRLangLowering.h>
+#include <errno.h>
 #include <limits.h>
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bool sirLangIsExecutableValue( sirLangValueKind_t eType ) noexcept
 {
-	return eType == SIR_LANG_VALUE_BOOL || ( eType >= SIR_LANG_VALUE_I8 && eType <= SIR_LANG_VALUE_U64 );
+	return eType == SIR_LANG_VALUE_BOOL || ( eType >= SIR_LANG_VALUE_I8 && eType <= SIR_LANG_VALUE_U64 ) ||
+	       eType == SIR_LANG_VALUE_F32 || eType == SIR_LANG_VALUE_F64;
 }
 
 static bool sirLangHIRReference( const sirLangSemanticOutput_t *pSemantic, uint32_t iNode, uint32_t *pDeclaration ) noexcept
@@ -98,6 +102,18 @@ sirLangLowerError_t SIRLangBuildHIR( const sirLangSyntaxTree_t *pTree, const sir
 	return SIR_LANG_LOWER_OK;
 }
 
+typedef struct sirLangLoopContext_s
+{
+	const uint32_t *pMutatedDecls;
+	uint32_t nMutatedCount;
+	uint32_t nBreakCount;
+	uint32_t szBreakJumps[16];
+	uint32_t szBreakValues[16][SIR_LANG_VM_MAX_REGISTERS];
+	uint32_t nContinueCount;
+	uint32_t szContinueJumps[16];
+	uint32_t szContinueValues[16][SIR_LANG_VM_MAX_REGISTERS];
+} sirLangLoopContext_t;
+
 typedef struct sirLangLowerState_s
 {
 	const sirLangSyntaxTree_t *pTree;
@@ -114,6 +130,7 @@ typedef struct sirLangLowerState_s
 	bool bSwitchBreak;
 	uint32_t nSwitchBreakCount;
 	uint32_t szSwitchBreaks[128];
+	sirLangLoopContext_t *pLoop;
 } sirLangLowerState_t;
 
 static uint32_t sirLangFirstChild( const sirLangLowerState_t *pState, uint32_t iNode ) noexcept
@@ -215,6 +232,49 @@ static bool sirLangParseUnsigned( const uint8_t *pData, uint32_t nBytes, uint64_
 	return true;
 }
 
+static bool sirLangParseFloat( const uint8_t *pData, uint32_t nBytes, sirLangValueKind_t eType, uint64_t *pBits ) noexcept
+{
+	if ( pData == nullptr || pBits == nullptr || nBytes == 0 || nBytes >= 128 ) {
+		return false;
+	}
+	char szClean[128] = {};
+	uint32_t nOut = 0;
+	for ( uint32_t i = 0; i < nBytes; ++i ) {
+		if ( pData[i] != '_' ) {
+			szClean[nOut++] = ( char )pData[i];
+		}
+	}
+	szClean[nOut] = '\0';
+	if ( nOut >= 3 && ( strcmp( szClean + nOut - 3, "f32" ) == 0 || strcmp( szClean + nOut - 3, "f64" ) == 0 ) ) {
+		szClean[nOut - 3] = '\0';
+	} else if ( nOut >= 1 && ( szClean[nOut - 1] == 'f' || szClean[nOut - 1] == 'F' ) ) {
+		szClean[nOut - 1] = '\0';
+	}
+	if ( szClean[0] == '\0' ) {
+		return false;
+	}
+	errno = 0;
+	char *pszEnd = nullptr;
+	if ( eType == SIR_LANG_VALUE_F32 ) {
+		const float fVal = strtof( szClean, &pszEnd );
+		if ( errno == ERANGE || pszEnd == szClean || *pszEnd != '\0' || !isfinite( fVal ) ) {
+			return false;
+		}
+		uint32_t nLow = 0;
+		memcpy( &nLow, &fVal, sizeof( nLow ) );
+		*pBits = ( uint64_t )nLow;
+		return true;
+	}
+	const double dVal = strtod( szClean, &pszEnd );
+	if ( errno == ERANGE || pszEnd == szClean || *pszEnd != '\0' || !isfinite( dVal ) ) {
+		return false;
+	}
+	uint64_t nBits = 0;
+	memcpy( &nBits, &dVal, sizeof( nBits ) );
+	*pBits = nBits;
+	return true;
+}
+
 static bool sirLangEqualNodeToken( const sirLangLowerState_t *pState, uint32_t iNode, const char *pszText ) noexcept
 {
 	return iNode < pState->pTree->nNodeCount && sirLangNodeText( pState, pState->pTree->pNodes[iNode].nStartToken, pszText );
@@ -260,6 +320,11 @@ static uint32_t sirLangLowerLiteral( sirLangLowerState_t *pState, uint32_t iNode
 		if ( sirLangEqualNodeToken( pState, iNode, "true" ) || sirLangEqualNodeToken( pState, iNode, "ON" ) ) {
 			nValue = 1;
 		} else if ( !sirLangEqualNodeToken( pState, iNode, "false" ) && !sirLangEqualNodeToken( pState, iNode, "OFF" ) ) {
+			sirLangError( pState, SIR_LANG_LOWER_INVALID_LITERAL, iNode );
+			return SIR_LANG_INVALID_INDEX;
+		}
+	} else if ( eType == SIR_LANG_VALUE_F32 || eType == SIR_LANG_VALUE_F64 ) {
+		if ( !sirLangParseFloat( pState->pTree->source.pBytes + token.nOffset, token.nLength, eType, &nValue ) ) {
 			sirLangError( pState, SIR_LANG_LOWER_INVALID_LITERAL, iNode );
 			return SIR_LANG_INVALID_INDEX;
 		}
@@ -587,7 +652,9 @@ static uint32_t sirLangLowerExpression( sirLangLowerState_t *pState, uint32_t iN
 			}
 			break;
 		}
-		if ( sirLangEqualNodeToken( pState, iNode, "-" ) && eType >= SIR_LANG_VALUE_I8 && eType <= SIR_LANG_VALUE_U64 ) {
+		if ( sirLangEqualNodeToken( pState, iNode, "-" ) &&
+		     ( ( eType >= SIR_LANG_VALUE_I8 && eType <= SIR_LANG_VALUE_U64 ) || eType == SIR_LANG_VALUE_F32 ||
+		       eType == SIR_LANG_VALUE_F64 ) ) {
 			const uint32_t iZero = sirLangNewRegister( pState, iNode );
 			iValue = sirLangNewRegister( pState, iNode );
 			if ( iValue != SIR_LANG_INVALID_INDEX && iZero != SIR_LANG_INVALID_INDEX ) {
@@ -653,6 +720,36 @@ static uint32_t sirLangLowerExpression( sirLangLowerState_t *pState, uint32_t iN
 	}
 	--pState->nDepth;
 	return iValue;
+}
+
+static void sirLangCollectAssignedDecls( const sirLangLowerState_t *pState, uint32_t iNode, uint32_t *pDecls, uint32_t *pCount,
+                                         uint32_t nCapacity, uint32_t nDepth ) noexcept
+{
+	if ( iNode >= pState->pTree->nNodeCount || nDepth >= 128 ) {
+		return;
+	}
+	const sirLangSyntaxNode_t& node = pState->pTree->pNodes[iNode];
+	if ( node.eKind == SIR_LANG_SYNTAX_ASSIGNMENT ) {
+		const uint32_t iLhs = node.nFirstChild;
+		if ( iLhs < pState->pTree->nNodeCount && pState->pTree->pNodes[iLhs].eKind == SIR_LANG_SYNTAX_NAME ) {
+			const uint32_t iDecl = pState->pHIR->pNodes[iLhs].iDeclarationNode;
+			if ( iDecl < 4096 && pState->szCurrentValues[iDecl] != SIR_LANG_INVALID_INDEX ) {
+				bool bSeen = false;
+				for ( uint32_t k = 0; k < *pCount; ++k ) {
+					if ( pDecls[k] == iDecl ) {
+						bSeen = true;
+						break;
+					}
+				}
+				if ( !bSeen && *pCount < nCapacity ) {
+					pDecls[( *pCount )++] = iDecl;
+				}
+			}
+		}
+	}
+	for ( uint32_t iChild = node.nFirstChild; iChild != SIR_LANG_INVALID_INDEX; iChild = pState->pTree->pNodes[iChild].nNextSibling ) {
+		sirLangCollectAssignedDecls( pState, iChild, pDecls, pCount, nCapacity, nDepth + 1 );
+	}
 }
 
 static void sirLangLowerBlock( sirLangLowerState_t *pState, uint32_t iBlock ) noexcept
@@ -729,7 +826,21 @@ static void sirLangLowerStatement( sirLangLowerState_t *pState, uint32_t iNode )
 		return;
 	}
 	case SIR_LANG_SYNTAX_BREAK: {
-		if ( !pState->bInSwitch || pState->nSwitchBreakCount >= sizeof( pState->szSwitchBreaks ) / sizeof( pState->szSwitchBreaks[0] ) ) {
+		if ( pState->bInSwitch ) {
+			if ( pState->nSwitchBreakCount >= sizeof( pState->szSwitchBreaks ) / sizeof( pState->szSwitchBreaks[0] ) ) {
+				sirLangError( pState, SIR_LANG_LOWER_UNSUPPORTED, iNode );
+				return;
+			}
+			const uint32_t iJump = sirLangEmit( pState, { SIR_LANG_OP_JUMP, SIR_LANG_VALUE_VOID, 0, UINT32_MAX, 0, 0, 0, 0, iNode } );
+			if ( iJump == SIR_LANG_INVALID_INDEX ) {
+				return;
+			}
+			pState->szSwitchBreaks[pState->nSwitchBreakCount++] = iJump;
+			pState->bSwitchBreak = true;
+			pState->bTerminated = true;
+			return;
+		}
+		if ( pState->pLoop == nullptr || pState->pLoop->nBreakCount >= 16 ) {
 			sirLangError( pState, SIR_LANG_LOWER_UNSUPPORTED, iNode );
 			return;
 		}
@@ -737,8 +848,28 @@ static void sirLangLowerStatement( sirLangLowerState_t *pState, uint32_t iNode )
 		if ( iJump == SIR_LANG_INVALID_INDEX ) {
 			return;
 		}
-		pState->szSwitchBreaks[pState->nSwitchBreakCount++] = iJump;
-		pState->bSwitchBreak = true;
+		const uint32_t iSlot = pState->pLoop->nBreakCount++;
+		pState->pLoop->szBreakJumps[iSlot] = iJump;
+		for ( uint32_t k = 0; k < pState->pLoop->nMutatedCount; ++k ) {
+			pState->pLoop->szBreakValues[iSlot][k] = pState->szCurrentValues[pState->pLoop->pMutatedDecls[k]];
+		}
+		pState->bTerminated = true;
+		return;
+	}
+	case SIR_LANG_SYNTAX_CONTINUE: {
+		if ( pState->pLoop == nullptr || pState->pLoop->nContinueCount >= 16 ) {
+			sirLangError( pState, SIR_LANG_LOWER_UNSUPPORTED, iNode );
+			return;
+		}
+		const uint32_t iJump = sirLangEmit( pState, { SIR_LANG_OP_JUMP, SIR_LANG_VALUE_VOID, 0, UINT32_MAX, 0, 0, 0, 0, iNode } );
+		if ( iJump == SIR_LANG_INVALID_INDEX ) {
+			return;
+		}
+		const uint32_t iSlot = pState->pLoop->nContinueCount++;
+		pState->pLoop->szContinueJumps[iSlot] = iJump;
+		for ( uint32_t k = 0; k < pState->pLoop->nMutatedCount; ++k ) {
+			pState->pLoop->szContinueValues[iSlot][k] = pState->szCurrentValues[pState->pLoop->pMutatedDecls[k]];
+		}
 		pState->bTerminated = true;
 		return;
 	}
@@ -817,15 +948,26 @@ static void sirLangLowerStatement( sirLangLowerState_t *pState, uint32_t iNode )
 		}
 		const uint32_t iBranch =
 		    sirLangEmit( pState, { SIR_LANG_OP_JUMP_FALSE, SIR_LANG_VALUE_VOID, 0, UINT32_MAX, iCondValue, 0, 0, 0, iNode } );
+		const uint32_t nValueSlots = pState->pTree->nNodeCount < 4096 ? pState->pTree->nNodeCount : 4096;
+		const size_t nSavedBytes = ( size_t )nValueSlots * sizeof( uint32_t );
+		uint32_t *pSaved = nValueSlots != 0 ? ( uint32_t * )malloc( nSavedBytes * 3 ) : nullptr;
+		if ( nValueSlots != 0 && pSaved == nullptr ) {
+			sirLangError( pState, SIR_LANG_LOWER_CAPACITY, iNode );
+			return;
+		}
+		uint32_t *pBefore = pSaved;
+		uint32_t *pThen = pSaved != nullptr ? pSaved + nValueSlots : nullptr;
+		uint32_t *pElse = pSaved != nullptr ? pSaved + nValueSlots * 2 : nullptr;
 		const bool bOldConditional = pState->bInConditional;
 		pState->bInConditional = true;
-		uint32_t szBefore[4096] = {};
-		uint32_t szThen[4096] = {};
-		uint32_t szElse[4096] = {};
-		memcpy( szBefore, pState->szCurrentValues, sizeof( szBefore ) );
+		if ( nSavedBytes != 0 ) {
+			memcpy( pBefore, pState->szCurrentValues, nSavedBytes );
+		}
 		sirLangLowerBlock( pState, iThen );
 		const bool bThenReturns = pState->bTerminated;
-		memcpy( szThen, pState->szCurrentValues, sizeof( szThen ) );
+		if ( nSavedBytes != 0 ) {
+			memcpy( pThen, pState->szCurrentValues, nSavedBytes );
+		}
 		uint32_t iExit = SIR_LANG_INVALID_INDEX;
 		if ( !bThenReturns ) {
 			iExit = sirLangEmit( pState, { SIR_LANG_OP_JUMP, SIR_LANG_VALUE_VOID, 0, UINT32_MAX, 0, 0, 0, 0, iNode } );
@@ -833,30 +975,46 @@ static void sirLangLowerStatement( sirLangLowerState_t *pState, uint32_t iNode )
 		if ( iBranch != SIR_LANG_INVALID_INDEX ) {
 			pState->pOutput->pInstructions[iBranch].nAuxiliary = pState->pOutput->program.nInstructionCount;
 		}
-		memcpy( pState->szCurrentValues, szBefore, sizeof( szBefore ) );
+		if ( nSavedBytes != 0 ) {
+			memcpy( pState->szCurrentValues, pBefore, nSavedBytes );
+		}
 		pState->bTerminated = false;
 		bool bElseReturns = false;
-		if ( iElse < pState->pTree->nNodeCount && pState->pTree->pNodes[iElse].eKind == SIR_LANG_SYNTAX_OTHERWISE ) {
-			sirLangLowerBlock( pState, sirLangFirstChild( pState, iElse ) );
-			bElseReturns = pState->bTerminated;
+		if ( iElse < pState->pTree->nNodeCount ) {
+			const sirLangSyntaxKind_t eElseKind = pState->pTree->pNodes[iElse].eKind;
+			if ( eElseKind == SIR_LANG_SYNTAX_OTHERWISE ) {
+				sirLangLowerBlock( pState, sirLangFirstChild( pState, iElse ) );
+				bElseReturns = pState->bTerminated;
+			} else if ( eElseKind == SIR_LANG_SYNTAX_WHEN ) {
+				sirLangLowerStatement( pState, iElse );
+				bElseReturns = pState->bTerminated;
+			} else {
+				sirLangError( pState, SIR_LANG_LOWER_UNSUPPORTED, iElse );
+			}
 		}
-		memcpy( szElse, pState->szCurrentValues, sizeof( szElse ) );
+		if ( nSavedBytes != 0 ) {
+			memcpy( pElse, pState->szCurrentValues, nSavedBytes );
+		}
 		if ( iExit != SIR_LANG_INVALID_INDEX ) {
 			pState->pOutput->pInstructions[iExit].nAuxiliary = pState->pOutput->program.nInstructionCount;
 		}
 		if ( bThenReturns && !bElseReturns ) {
-			memcpy( pState->szCurrentValues, szElse, sizeof( szElse ) );
+			if ( nSavedBytes != 0 ) {
+				memcpy( pState->szCurrentValues, pElse, nSavedBytes );
+			}
 		} else if ( bElseReturns && !bThenReturns ) {
-			memcpy( pState->szCurrentValues, szThen, sizeof( szThen ) );
+			if ( nSavedBytes != 0 ) {
+				memcpy( pState->szCurrentValues, pThen, nSavedBytes );
+			}
 		} else if ( !bThenReturns && !bElseReturns ) {
-			for ( uint32_t iDecl = 0; iDecl < pState->pTree->nNodeCount; ++iDecl ) {
-				const uint32_t iA = szThen[iDecl];
-				const uint32_t iB = szElse[iDecl];
+			for ( uint32_t iDecl = 0; iDecl < nValueSlots; ++iDecl ) {
+				const uint32_t iA = pThen[iDecl];
+				const uint32_t iB = pElse[iDecl];
 				if ( iA == iB ) {
 					pState->szCurrentValues[iDecl] = iA;
 					continue;
 				}
-				if ( szBefore[iDecl] == SIR_LANG_INVALID_INDEX || iA == SIR_LANG_INVALID_INDEX || iB == SIR_LANG_INVALID_INDEX ) {
+				if ( pBefore[iDecl] == SIR_LANG_INVALID_INDEX || iA == SIR_LANG_INVALID_INDEX || iB == SIR_LANG_INVALID_INDEX ) {
 					pState->szCurrentValues[iDecl] = SIR_LANG_INVALID_INDEX;
 					continue;
 				}
@@ -873,7 +1031,238 @@ static void sirLangLowerStatement( sirLangLowerState_t *pState, uint32_t iNode )
 				pState->szCurrentValues[iDecl] = iPhi;
 			}
 		}
+		free( pSaved );
 		pState->bTerminated = bThenReturns && bElseReturns;
+		pState->bInConditional = bOldConditional;
+		return;
+	}
+
+	case SIR_LANG_SYNTAX_WHILE:
+	case SIR_LANG_SYNTAX_FOR: {
+		const bool bIsFor = node.eKind == SIR_LANG_SYNTAX_FOR;
+		const uint32_t iFirstChild = sirLangFirstChild( pState, iNode );
+		const uint32_t iBody = sirLangNextChild( pState, iFirstChild );
+
+		uint32_t iForBoundReg = SIR_LANG_INVALID_INDEX;
+		uint32_t iForZeroReg = SIR_LANG_INVALID_INDEX;
+		uint32_t iForOneReg = SIR_LANG_INVALID_INDEX;
+		sirLangValueKind_t eForIndexType = SIR_LANG_VALUE_UNKNOWN;
+		if ( bIsFor ) {
+			iForBoundReg = sirLangLowerExpression( pState, iFirstChild );
+			if ( iForBoundReg == SIR_LANG_INVALID_INDEX ) {
+				return;
+			}
+			eForIndexType = sirLangRegisterType( pState, iForBoundReg );
+			if ( eForIndexType < SIR_LANG_VALUE_I8 || eForIndexType > SIR_LANG_VALUE_U64 ) {
+				sirLangError( pState, SIR_LANG_LOWER_TYPE, iNode );
+				return;
+			}
+			iForZeroReg = sirLangNewRegister( pState, iNode );
+			iForOneReg = sirLangNewRegister( pState, iNode );
+			if ( iForZeroReg == SIR_LANG_INVALID_INDEX || iForOneReg == SIR_LANG_INVALID_INDEX ) {
+				return;
+			}
+			sirLangEmit( pState, { SIR_LANG_OP_CONST, eForIndexType, 0, iForZeroReg, 0, 0, 0, 0, iNode } );
+			sirLangEmit( pState, { SIR_LANG_OP_CONST, eForIndexType, 0, iForOneReg, 0, 0, 0, 1, iNode } );
+			if ( iNode < 4096 ) {
+				pState->szCurrentValues[iNode] = iForZeroReg;
+			}
+		}
+
+		uint32_t szMutatedDecls[SIR_LANG_VM_MAX_REGISTERS] = {};
+		uint32_t szPhiInstr[SIR_LANG_VM_MAX_REGISTERS] = {};
+		uint32_t szPhiReg[SIR_LANG_VM_MAX_REGISTERS] = {};
+		uint32_t nMutatedCount = 0;
+		if ( bIsFor && iNode < 4096 ) {
+			szMutatedDecls[nMutatedCount++] = iNode;
+		}
+		sirLangCollectAssignedDecls( pState, iBody, szMutatedDecls, &nMutatedCount, SIR_LANG_VM_MAX_REGISTERS, 0 );
+
+		const uint32_t iHeader = pState->pOutput->program.nInstructionCount;
+		for ( uint32_t k = 0; k < nMutatedCount; ++k ) {
+			const uint32_t iDecl = szMutatedDecls[k];
+			const uint32_t iInitReg = pState->szCurrentValues[iDecl];
+			const sirLangValueKind_t eType = sirLangRegisterType( pState, iInitReg );
+			if ( eType == SIR_LANG_VALUE_UNKNOWN ) {
+				sirLangError( pState, SIR_LANG_LOWER_TYPE, iNode );
+				return;
+			}
+			const uint32_t iPhi = sirLangNewRegister( pState, iNode );
+			if ( iPhi == SIR_LANG_INVALID_INDEX ) {
+				return;
+			}
+			const uint32_t iInstr =
+			    sirLangEmit( pState, { SIR_LANG_OP_PHI, eType, 0, iPhi, iInitReg, iInitReg, UINT32_MAX, 0, iNode } );
+			if ( iInstr == SIR_LANG_INVALID_INDEX ) {
+				return;
+			}
+			szPhiInstr[k] = iInstr;
+			szPhiReg[k] = iPhi;
+			pState->szCurrentValues[iDecl] = iPhi;
+		}
+
+		uint32_t iCondValue = SIR_LANG_INVALID_INDEX;
+		if ( bIsFor ) {
+			iCondValue = sirLangNewRegister( pState, iNode );
+			if ( iCondValue == SIR_LANG_INVALID_INDEX ) {
+				return;
+			}
+			sirLangEmit( pState, { SIR_LANG_OP_LESS, SIR_LANG_VALUE_BOOL, 0, iCondValue, szPhiReg[0], iForBoundReg, 0, 0, iNode } );
+		} else {
+			iCondValue = sirLangLowerExpression( pState, iFirstChild );
+		}
+		if ( iCondValue == SIR_LANG_INVALID_INDEX ) {
+			return;
+		}
+		const uint32_t iExitBranch =
+		    sirLangEmit( pState, { SIR_LANG_OP_JUMP_FALSE, SIR_LANG_VALUE_VOID, 0, UINT32_MAX, iCondValue, 0, 0, 0, iNode } );
+		if ( iExitBranch == SIR_LANG_INVALID_INDEX ) {
+			return;
+		}
+
+		sirLangLoopContext_t loopCtx = {};
+		loopCtx.pMutatedDecls = szMutatedDecls;
+		loopCtx.nMutatedCount = nMutatedCount;
+		sirLangLoopContext_t *pOldLoop = pState->pLoop;
+		const bool bOldInSwitch = pState->bInSwitch;
+		const bool bOldConditional = pState->bInConditional;
+		pState->pLoop = &loopCtx;
+		pState->bInSwitch = false;
+		pState->bInConditional = true;
+		pState->bTerminated = false;
+
+		sirLangLowerBlock( pState, iBody );
+
+		pState->pLoop = pOldLoop;
+		pState->bInSwitch = bOldInSwitch;
+		if ( pState->pOutput->eError != SIR_LANG_LOWER_OK ) {
+			pState->bInConditional = bOldConditional;
+			return;
+		}
+
+		auto mergeJumpEdges = [&]( bool bHasBaseFallthrough, uint32_t iBaseJump, uint32_t *pCurVals, const uint32_t *pJumps,
+		                           const uint32_t ( *pEdgeVals )[SIR_LANG_VM_MAX_REGISTERS], uint32_t nEdges,
+		                           uint32_t nFirstVar ) -> bool {
+			if ( nEdges == 0 ) {
+				if ( iBaseJump != SIR_LANG_INVALID_INDEX ) {
+					pState->pOutput->pInstructions[iBaseJump].nAuxiliary = pState->pOutput->program.nInstructionCount;
+				}
+				return true;
+			}
+			uint32_t iStartEdge = 0;
+			if ( !bHasBaseFallthrough && iBaseJump == SIR_LANG_INVALID_INDEX ) {
+				// First edge becomes the base incoming edge.
+				iBaseJump = pJumps[0];
+				for ( uint32_t k = nFirstVar; k < nMutatedCount; ++k ) {
+					pCurVals[k] = pEdgeVals[0][k];
+				}
+				iStartEdge = 1;
+				if ( nEdges == 1 ) {
+					pState->pOutput->pInstructions[iBaseJump].nAuxiliary = pState->pOutput->program.nInstructionCount;
+					return true;
+				}
+			}
+			for ( uint32_t e = iStartEdge; e < nEdges; ++e ) {
+				const uint32_t iJoin = pState->pOutput->program.nInstructionCount;
+				if ( e == iStartEdge && iBaseJump != SIR_LANG_INVALID_INDEX ) {
+					pState->pOutput->pInstructions[iBaseJump].nAuxiliary = iJoin;
+				}
+				pState->pOutput->pInstructions[pJumps[e]].nAuxiliary = iJoin;
+				uint32_t nEmitted = 0;
+				for ( uint32_t k = nFirstVar; k < nMutatedCount; ++k ) {
+					const uint32_t iA = pEdgeVals[e][k];
+					const uint32_t iB = pCurVals[k];
+					if ( iA == iB ) {
+						continue;
+					}
+					const sirLangValueKind_t eType = sirLangRegisterType( pState, iA );
+					if ( eType == SIR_LANG_VALUE_UNKNOWN || eType != sirLangRegisterType( pState, iB ) ) {
+						sirLangError( pState, SIR_LANG_LOWER_TYPE, iNode );
+						return false;
+					}
+					const uint32_t iPhi = sirLangNewRegister( pState, iNode );
+					if ( iPhi == SIR_LANG_INVALID_INDEX ) {
+						return false;
+					}
+					if ( sirLangEmit( pState, { SIR_LANG_OP_PHI, eType, 0, iPhi, iA, iB, pJumps[e], 0, iNode } ) ==
+					     SIR_LANG_INVALID_INDEX ) {
+						return false;
+					}
+					pCurVals[k] = iPhi;
+					++nEmitted;
+				}
+				if ( nEmitted > 0 && e + 1 < nEdges ) {
+					const uint32_t iNext = pState->pOutput->program.nInstructionCount + 1;
+					if ( sirLangEmit( pState, { SIR_LANG_OP_JUMP, SIR_LANG_VALUE_VOID, 0, UINT32_MAX, 0, 0, iNext, 0, iNode } ) ==
+					     SIR_LANG_INVALID_INDEX ) {
+						return false;
+					}
+				}
+			}
+			return true;
+		};
+
+		const bool bHasBackedge = !pState->bTerminated || loopCtx.nContinueCount > 0;
+		if ( !bHasBackedge ) {
+			// Body always exits via return/break: no backedge exists, so rewrite header PHIs
+			// into simple moves from their initial pre-header registers.
+			for ( uint32_t k = 0; k < nMutatedCount; ++k ) {
+				sirLangCIRInstruction_t& phi = pState->pOutput->pInstructions[szPhiInstr[k]];
+				phi.eOpcode = SIR_LANG_OP_MOVE;
+				phi.iFirstSource = phi.iSecondSource;
+				phi.iSecondSource = 0;
+				phi.nAuxiliary = 0;
+			}
+		} else {
+			uint32_t szLatchVals[SIR_LANG_VM_MAX_REGISTERS] = {};
+			for ( uint32_t k = 0; k < nMutatedCount; ++k ) {
+				szLatchVals[k] = pState->szCurrentValues[szMutatedDecls[k]];
+			}
+			const uint32_t nFirstBodyVar = bIsFor ? 1U : 0U;
+			if ( !mergeJumpEdges( !pState->bTerminated, SIR_LANG_INVALID_INDEX, szLatchVals, loopCtx.szContinueJumps,
+			                      loopCtx.szContinueValues, loopCtx.nContinueCount, nFirstBodyVar ) ) {
+				pState->bInConditional = bOldConditional;
+				return;
+			}
+			if ( bIsFor ) {
+				const uint32_t iNextIdx = sirLangNewRegister( pState, iNode );
+				if ( iNextIdx == SIR_LANG_INVALID_INDEX ) {
+					pState->bInConditional = bOldConditional;
+					return;
+				}
+				sirLangEmit( pState, { SIR_LANG_OP_ADD, eForIndexType, 0, iNextIdx, szPhiReg[0], iForOneReg, 0, 0, iNode } );
+				szLatchVals[0] = iNextIdx;
+			}
+			const uint32_t iBackJump =
+			    sirLangEmit( pState, { SIR_LANG_OP_JUMP, SIR_LANG_VALUE_VOID, 0, UINT32_MAX, 0, 0, iHeader, 0, iNode } );
+			if ( iBackJump == SIR_LANG_INVALID_INDEX ) {
+				pState->bInConditional = bOldConditional;
+				return;
+			}
+			for ( uint32_t k = 0; k < nMutatedCount; ++k ) {
+				sirLangCIRInstruction_t& phi = pState->pOutput->pInstructions[szPhiInstr[k]];
+				phi.iFirstSource = szLatchVals[k];
+				phi.nAuxiliary = iBackJump;
+			}
+		}
+
+		uint32_t szExitVals[SIR_LANG_VM_MAX_REGISTERS] = {};
+		for ( uint32_t k = 0; k < nMutatedCount; ++k ) {
+			szExitVals[k] = szPhiReg[k];
+		}
+		const uint32_t nFirstOuterVar = bIsFor ? 1U : 0U;
+		if ( !mergeJumpEdges( false, iExitBranch, szExitVals, loopCtx.szBreakJumps, loopCtx.szBreakValues, loopCtx.nBreakCount,
+		                      nFirstOuterVar ) ) {
+			pState->bInConditional = bOldConditional;
+			return;
+		}
+		for ( uint32_t k = nFirstOuterVar; k < nMutatedCount; ++k ) {
+			pState->szCurrentValues[szMutatedDecls[k]] = szExitVals[k];
+		}
+		if ( bIsFor && iNode < 4096 ) {
+			pState->szCurrentValues[iNode] = SIR_LANG_INVALID_INDEX;
+		}
+		pState->bTerminated = false;
 		pState->bInConditional = bOldConditional;
 		return;
 	}

@@ -539,6 +539,9 @@ static uint32_t sirLangParseExpressionLine( sirLangParserState_t *pState, sirLan
 
 static uint32_t sirLangParseConditional( sirLangParserState_t *pState, sirLangSyntaxKind_t eKind ) noexcept
 {
+	if ( !sirLangEnter( pState ) ) {
+		return SIR_LANG_NO_NODE;
+	}
 	const uint32_t iNode = sirLangNewNode( pState, eKind, pState->iToken );
 	sirLangAdvance( pState );
 	if ( eKind == SIR_LANG_SYNTAX_FOR ) {
@@ -548,11 +551,11 @@ static uint32_t sirLangParseConditional( sirLangParserState_t *pState, sirLangSy
 		sirLangAppend( pState, iNode, sirLangParseExpression( pState, 1 ) );
 		sirLangRequire( pState, ")" );
 	} else if ( eKind != SIR_LANG_SYNTAX_OTHERWISE ) {
-		if ( eKind == SIR_LANG_SYNTAX_WHEN ) {
+		if ( eKind == SIR_LANG_SYNTAX_WHEN || eKind == SIR_LANG_SYNTAX_WHILE ) {
 			sirLangRequire( pState, "(" );
 		}
 		sirLangAppend( pState, iNode, sirLangParseExpression( pState, 1 ) );
-		if ( eKind == SIR_LANG_SYNTAX_WHEN ) {
+		if ( eKind == SIR_LANG_SYNTAX_WHEN || eKind == SIR_LANG_SYNTAX_WHILE ) {
 			sirLangRequire( pState, ")" );
 		}
 	}
@@ -570,6 +573,7 @@ static uint32_t sirLangParseConditional( sirLangParserState_t *pState, sirLangSy
 		}
 	}
 	sirLangFinishNode( pState, iNode );
+	sirLangExit( pState );
 	return iNode;
 }
 
@@ -683,6 +687,9 @@ static uint32_t sirLangParseStatement( sirLangParserState_t *pState ) noexcept
 	}
 	if ( sirLangTokenText( pState, 0, "if" ) ) {
 		return sirLangParseConditional( pState, SIR_LANG_SYNTAX_WHEN );
+	}
+	if ( sirLangTokenText( pState, 0, "while" ) ) {
+		return sirLangParseConditional( pState, SIR_LANG_SYNTAX_WHILE );
 	}
 	if ( sirLangTokenText( pState, 0, "switch" ) ) {
 		return sirLangParseSwitch( pState );

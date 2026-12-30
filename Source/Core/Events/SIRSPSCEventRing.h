@@ -206,7 +206,7 @@ public:
 	{
 		const uint64_t nTail = m_Producer.nTail.load( SIR_MEMORY_ORDER_ACQUIRE );
 		const uint64_t nHead = m_Consumer.nHead.load( SIR_MEMORY_ORDER_ACQUIRE );
-		return nTail - nHead;
+		return nTail >= nHead ? nTail - nHead : 0;
 	}
 
 private:

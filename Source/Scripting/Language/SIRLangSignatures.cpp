@@ -487,14 +487,17 @@ static sirLangTypeIdentity_t sirLangInfer( sirLangSignatureState_t *pState, uint
 		const bool bBothKnown = left.eValue != SIR_LANG_VALUE_UNKNOWN && right.eValue != SIR_LANG_VALUE_UNKNOWN;
 		const bool bIntegerOperands = left.eValue >= SIR_LANG_VALUE_I8 && left.eValue <= SIR_LANG_VALUE_U64 &&
 		                              right.eValue >= SIR_LANG_VALUE_I8 && right.eValue <= SIR_LANG_VALUE_U64;
+		const bool bFloatOperands = ( left.eValue == SIR_LANG_VALUE_F32 || left.eValue == SIR_LANG_VALUE_F64 ) &&
+		                            ( right.eValue == SIR_LANG_VALUE_F32 || right.eValue == SIR_LANG_VALUE_F64 );
+		const bool bNumericOperands = bIntegerOperands || bFloatOperands;
 		if ( bLogical && bBothKnown && ( left.eValue != SIR_LANG_VALUE_BOOL || right.eValue != SIR_LANG_VALUE_BOOL ) ) {
 			sirLangSignatureReport( pState, SIR_LANG_SIGNATURE_ARGUMENT_TYPE, iNode );
 		}
-		if ( bBothKnown && ( bArithmetic || bOrdered ) && ( !bIntegerOperands || !sirLangTypeEqual( pState, left, right ) ) ) {
+		if ( bBothKnown && ( bArithmetic || bOrdered ) && ( !bNumericOperands || !sirLangTypeEqual( pState, left, right ) ) ) {
 			sirLangSignatureReport( pState, SIR_LANG_SIGNATURE_ARGUMENT_TYPE, iNode );
 		}
 		if ( bBothKnown && bEquality ) {
-			const bool bComparable = bIntegerOperands || ( left.eValue == SIR_LANG_VALUE_BOOL && right.eValue == SIR_LANG_VALUE_BOOL );
+			const bool bComparable = bNumericOperands || ( left.eValue == SIR_LANG_VALUE_BOOL && right.eValue == SIR_LANG_VALUE_BOOL );
 			if ( !bComparable || !sirLangTypeEqual( pState, left, right ) ) {
 				sirLangSignatureReport( pState, SIR_LANG_SIGNATURE_ARGUMENT_TYPE, iNode );
 			}
@@ -573,13 +576,21 @@ static void sirLangVisit( sirLangSignatureState_t *pState, uint32_t iNode, sirLa
 		      iChild = sirLangNextNode( pState, iChild ) ) {
 			sirLangVisit( pState, iChild, eReturn );
 		}
-	} else if ( node.eKind == SIR_LANG_SYNTAX_WHEN ) {
+	} else if ( node.eKind == SIR_LANG_SYNTAX_WHEN || node.eKind == SIR_LANG_SYNTAX_WHILE ) {
 		const uint32_t iCondition = node.nFirstChild;
 		const sirLangTypeIdentity_t condition = sirLangInfer( pState, iCondition );
 		if ( condition.eValue != SIR_LANG_VALUE_UNKNOWN && condition.eValue != SIR_LANG_VALUE_BOOL ) {
 			sirLangSignatureReport( pState, SIR_LANG_SIGNATURE_ARGUMENT_TYPE, iCondition );
 		}
 		for ( uint32_t iChild = sirLangNextNode( pState, iCondition ); iChild != SIR_LANG_INVALID_INDEX;
+		      iChild = sirLangNextNode( pState, iChild ) ) {
+			sirLangVisit( pState, iChild, eReturn );
+		}
+	} else if ( node.eKind == SIR_LANG_SYNTAX_FOR ) {
+		const uint32_t iBound = node.nFirstChild;
+		const sirLangTypeIdentity_t bound = sirLangInfer( pState, iBound );
+		pState->pOutput->pNodeTypes[iNode] = bound;
+		for ( uint32_t iChild = sirLangNextNode( pState, iBound ); iChild != SIR_LANG_INVALID_INDEX;
 		      iChild = sirLangNextNode( pState, iChild ) ) {
 			sirLangVisit( pState, iChild, eReturn );
 		}

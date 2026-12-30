@@ -127,7 +127,10 @@ void SIRScriptOptimizerProcessTransport::stop( void ) noexcept
 	if ( !m_bRunning && !m_Writer.joinable() && !m_Reader.joinable() ) {
 		return;
 	}
-	m_bStopping.store( true, std::memory_order_release );
+	{
+		std::lock_guard<std::mutex> guard( m_Mutex );
+		m_bStopping.store( true, std::memory_order_release );
+	}
 	m_CV.notify_all();
 	// Terminate the child before cancelling synchronous I/O. Otherwise an I/O
 	// thread may enter ReadFile after the cancellation and block indefinitely.
@@ -230,8 +233,15 @@ sirScriptResult_t SIRScriptOptimizerProcessTransport::receive( uint8_t *pWire, u
 
 void SIRScriptOptimizerProcessTransport::failTransport( void ) noexcept
 {
-	if ( !m_bStopping.load( std::memory_order_acquire ) ) {
-		m_bFailed.store( true, std::memory_order_release );
+	bool bNotify = false;
+	{
+		std::lock_guard<std::mutex> guard( m_Mutex );
+		if ( !m_bStopping.load( std::memory_order_acquire ) ) {
+			m_bFailed.store( true, std::memory_order_release );
+			bNotify = true;
+		}
+	}
+	if ( bNotify ) {
 		m_CV.notify_all();
 	}
 }
@@ -334,12 +344,19 @@ bool SIRScriptOptimizerProcessTransport::spawn( void ) noexcept
 		bSuccess = bActionsInitialized;
 	}
 	if ( bSuccess ) {
-		bSuccess = posix_spawn_file_actions_adddup2( &actions, szInput[0], STDIN_FILENO ) == 0 &&
-		           posix_spawn_file_actions_adddup2( &actions, szOutput[1], STDOUT_FILENO ) == 0 &&
-		           posix_spawn_file_actions_addclose( &actions, szInput[0] ) == 0 &&
-		           posix_spawn_file_actions_addclose( &actions, szInput[1] ) == 0 &&
-		           posix_spawn_file_actions_addclose( &actions, szOutput[0] ) == 0 &&
-		           posix_spawn_file_actions_addclose( &actions, szOutput[1] ) == 0;
+		if ( szOutput[1] == STDIN_FILENO ) {
+			bSuccess = posix_spawn_file_actions_adddup2( &actions, szOutput[1], STDOUT_FILENO ) == 0 &&
+			           posix_spawn_file_actions_adddup2( &actions, szInput[0], STDIN_FILENO ) == 0;
+		} else {
+			bSuccess = posix_spawn_file_actions_adddup2( &actions, szInput[0], STDIN_FILENO ) == 0 &&
+			           posix_spawn_file_actions_adddup2( &actions, szOutput[1], STDOUT_FILENO ) == 0;
+		}
+		const int szCloseFds[4] = { szInput[0], szInput[1], szOutput[0], szOutput[1] };
+		for ( int iFd = 0; bSuccess && iFd < 4; ++iFd ) {
+			if ( szCloseFds[iFd] != STDIN_FILENO && szCloseFds[iFd] != STDOUT_FILENO ) {
+				bSuccess = posix_spawn_file_actions_addclose( &actions, szCloseFds[iFd] ) == 0;
+			}
+		}
 	}
 	if ( bSuccess ) {
 		char *szArguments[SIR_SCRIPT_OPT_MAX_ARGUMENTS + 2] = {};

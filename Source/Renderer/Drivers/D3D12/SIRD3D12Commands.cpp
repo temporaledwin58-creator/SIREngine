@@ -641,6 +641,9 @@ sirGraphicsResult_t SIRD3D12CommandList::barrier( const sirGraphicsBarrier_t *pB
 			}
 			continue;
 		}
+		if ( source.eType == SIR_GRAPHICS_BARRIER_TRANSITION && native.Transition.StateBefore == native.Transition.StateAfter ) {
+			continue;
+		}
 		if ( source.eType == SIR_GRAPHICS_BARRIER_TRANSITION && pSlot->eType == SIR_GRAPHICS_HANDLE_TEXTURE &&
 		     ( source.nBaseMip != 0 || source.nBaseLayer != 0 || ( source.nMipCount != 0 && source.nMipCount != pSlot->nMips ) ||
 		       ( source.nLayerCount != 0 && source.nLayerCount != pSlot->nLayers ) ) ) {

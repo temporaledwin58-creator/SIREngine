@@ -355,6 +355,7 @@ private:
 	bool initializeTransferQueue( void ) noexcept;
 	bool loadImageDispatch( void ) noexcept;
 	void destroyTransferQueue( void ) noexcept;
+	bool shutdownInternal( bool bForce ) noexcept;
 	bool isBufferIdle( const sirVulkanBuffer_t *pBuffer ) const noexcept;
 	sirVulkanResult_t chooseResidentMemoryType( uint32_t *pMemoryType ) noexcept;
 	sirVulkanResult_t initializeSealedPools( const sirVulkanPoolBudget_t *pBudget ) noexcept;

@@ -249,9 +249,16 @@ sirAudioResult_t SIRFMODAudioThread::poll( uint64_t nTicket, sirFMODThreadResult
 		if ( slot.nTicket.load( SIR_MEMORY_ORDER_ACQUIRE ) == nTicket ) {
 			uint32_t nExpected = SIR_FMOD_SLOT_DONE;
 			if ( slot.nState.compareExchangeStrong( nExpected, SIR_FMOD_SLOT_CONSUMING, SIR_MEMORY_ORDER_ACQUIRE_RELEASE ) ) {
-				result = slot.result;
-				slot.nState.store( SIR_FMOD_SLOT_FREE, SIR_MEMORY_ORDER_RELEASE );
-				eResult = SIR_AUDIO_OK;
+				if ( slot.nTicket.load( SIR_MEMORY_ORDER_ACQUIRE ) == nTicket ) {
+					result = slot.result;
+					slot.nTicket.store( 0, SIR_MEMORY_ORDER_RELEASE );
+					slot.nState.store( SIR_FMOD_SLOT_FREE, SIR_MEMORY_ORDER_RELEASE );
+					eResult = SIR_AUDIO_OK;
+				} else {
+					// Slot was recycled for a newer ticket between the initial
+					// ticket check and CAS; restore DONE so its owner can poll it.
+					slot.nState.store( SIR_FMOD_SLOT_DONE, SIR_MEMORY_ORDER_RELEASE );
+				}
 			} else if ( nExpected == SIR_FMOD_SLOT_QUEUED || nExpected == SIR_FMOD_SLOT_EXECUTING || nExpected == SIR_FMOD_SLOT_RESERVED ) {
 				eResult = SIR_AUDIO_PENDING;
 			}

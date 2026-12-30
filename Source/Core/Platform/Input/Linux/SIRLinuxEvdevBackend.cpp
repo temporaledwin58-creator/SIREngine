@@ -375,7 +375,9 @@ bool SIRLinuxEvdevBackend::discover( SIRInputService& service, const char *pszDi
 			}
 		}
 	}
-	memcpy( m_szDirectory, pszDir, strlen( pszDir ) + 1 );
+	if ( pszDir != m_szDirectory ) {
+		memcpy( m_szDirectory, pszDir, strlen( pszDir ) + 1 );
+	}
 	DIR *pDir = opendir( pszDir );
 	if ( pDir == nullptr ) {
 		return false;

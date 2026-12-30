@@ -136,12 +136,15 @@ public:
 
 protected:
 private:
-	uint32_t findFreeLease( void ) const noexcept;
+	uint32_t popFreeLease( void ) noexcept;
+	void pushFreeLease( uint32_t nIndex ) noexcept;
 	void retireSlot( uint32_t nIndex ) noexcept;
 
 	mutable SIRMutex m_Mutex;
 	sirVFSMountSlot_t m_szMounts[SIR_VFS_MAX_MOUNTS];
 	sirVFSLeaseSlot_t m_szLeases[SIR_VFS_MAX_LEASES];
+	uint32_t m_szFreeLeases[SIR_VFS_MAX_LEASES];
+	uint32_t m_nFreeLeaseCount;
 	uint32_t m_nMountCapacity;
 	uint32_t m_nLeaseCapacity;
 	uint64_t m_nRevision;

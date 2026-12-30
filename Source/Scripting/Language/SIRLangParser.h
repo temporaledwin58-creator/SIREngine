@@ -73,7 +73,8 @@ typedef enum sirLangSyntaxKind_e : uint8_t
 	SIR_LANG_SYNTAX_ERROR,
 	SIR_LANG_SYNTAX_SWITCH,
 	SIR_LANG_SYNTAX_CASE,
-	SIR_LANG_SYNTAX_DEFAULT
+	SIR_LANG_SYNTAX_DEFAULT,
+	SIR_LANG_SYNTAX_WHILE
 } sirLangSyntaxKind_t;
 
 typedef enum sirLangParseError_e : uint8_t

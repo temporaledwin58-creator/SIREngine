@@ -44,7 +44,7 @@ bool SIRPoolAllocator::init( SIRMemorySegment *pSegment, uint32_t nObjectBytes, 
 
 	uint64_t nStride = 0;
 	const uint64_t nMinimumSlot = nObjectBytes > sizeof( uint32_t ) ? nObjectBytes : sizeof( uint32_t );
-	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) || ( uint64_t )( nAlignment ) > UINTPTR_MAX ||
+	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) ||
 	     ( uint64_t )( nMinimumSlot ) > UINTPTR_MAX - ( ( uint64_t )( nAlignment )-1 ) ) {
 		return false;
 	}
@@ -55,7 +55,7 @@ bool SIRPoolAllocator::init( SIRMemorySegment *pSegment, uint32_t nObjectBytes, 
 
 	const uintptr_t nBaseAddress = ( ( uintptr_t )( pSegment->getBase() ) );
 	uint64_t nAlignedAddress = 0;
-	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) || ( uint64_t )( nAlignment ) > UINTPTR_MAX ||
+	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) ||
 	     ( uint64_t )( nBaseAddress ) > UINTPTR_MAX - ( ( uint64_t )( nAlignment )-1 ) ) {
 		return false;
 	}

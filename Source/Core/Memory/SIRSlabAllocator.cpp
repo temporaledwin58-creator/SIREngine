@@ -39,7 +39,7 @@ uint64_t SIRSlabAllocator::getRequiredMetadataBytes( uint64_t nSegmentBytes, uin
 	}
 	uint64_t nStride = 0;
 	const uint64_t nMinimum = nObjectBytes < 4 ? 4 : nObjectBytes;
-	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) || ( uint64_t )( nAlignment ) > UINTPTR_MAX ||
+	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) ||
 	     ( uint64_t )( nMinimum ) > UINTPTR_MAX - ( ( uint64_t )( nAlignment )-1 ) ) {
 		return 0;
 	}
@@ -66,7 +66,7 @@ bool SIRSlabAllocator::init( SIRMemorySegment *pSegment, uint32_t nObjectBytes, 
 	}
 	uint64_t nStride = 0;
 	const uint64_t nMinimum = nObjectBytes < 4 ? 4 : nObjectBytes;
-	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) || ( uint64_t )( nAlignment ) > UINTPTR_MAX ||
+	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) ||
 	     ( uint64_t )( nMinimum ) > UINTPTR_MAX - ( ( uint64_t )( nAlignment )-1 ) ) {
 		return false;
 	}

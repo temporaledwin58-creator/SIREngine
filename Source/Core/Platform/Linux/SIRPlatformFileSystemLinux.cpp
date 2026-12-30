@@ -251,7 +251,10 @@ sirFileSystemResult_t SIRPlatformFileSystem::readFilePlatform( const char *pszPa
 		nRead += ( size_t )nActual;
 	}
 	char szExtra[1] = {};
-	const ssize_t nExtra = read( nFile, szExtra, sizeof( szExtra ) );
+	ssize_t nExtra = 0;
+	do {
+		nExtra = read( nFile, szExtra, sizeof( szExtra ) );
+	} while ( nExtra < 0 && errno == EINTR );
 	const bool bComplete = nExtra == 0;
 	const bool bClosed = close( nFile ) == 0;
 	return bComplete && bClosed ? SIR_FILESYSTEM_OK : SIR_FILESYSTEM_IO_ERROR;

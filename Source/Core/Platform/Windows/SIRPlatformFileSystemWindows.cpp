@@ -154,14 +154,21 @@ sirFileSystemResult_t SIRPlatformFileSystem::renameReplace( const char *pszOldPa
 	if ( pszOldPath == nullptr || pszNewPath == nullptr || pszOldPath[0] == '\0' || pszNewPath[0] == '\0' ) {
 		return SIR_FILESYSTEM_INVALID_ARGUMENT;
 	}
-	wchar_t szOldPath[32768];
-	wchar_t szNewPath[32768];
-	if ( !sirWindowsPathToWide( pszOldPath, szOldPath, 32768 ) || !sirWindowsPathToWide( pszNewPath, szNewPath, 32768 ) ) {
-		return SIR_FILESYSTEM_INVALID_ARGUMENT;
+	HANDLE hHeap = GetProcessHeap();
+	wchar_t *pBuffers = ( wchar_t * )HeapAlloc( hHeap, 0, sizeof( wchar_t ) * 32768 * 2 );
+	if ( pBuffers == nullptr ) {
+		return SIR_FILESYSTEM_IO_ERROR;
 	}
-	return MoveFileExW( szOldPath, szNewPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH )
-	           ? SIR_FILESYSTEM_OK
-			   : sirWindowsFileSystemError( GetLastError() );
+	wchar_t *pszOld = pBuffers;
+	wchar_t *pszNew = pBuffers + 32768;
+	sirFileSystemResult_t eResult = SIR_FILESYSTEM_INVALID_ARGUMENT;
+	if ( sirWindowsPathToWide( pszOldPath, pszOld, 32768 ) && sirWindowsPathToWide( pszNewPath, pszNew, 32768 ) ) {
+		eResult = MoveFileExW( pszOld, pszNew, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH )
+		              ? SIR_FILESYSTEM_OK
+		              : sirWindowsFileSystemError( GetLastError() );
+	}
+	HeapFree( hHeap, 0, pBuffers );
+	return eResult;
 }
 
 sirFileSystemResult_t SIRPlatformFileSystem::enumerate( const char *pszDirectory, sirFileSystemVisitor_t pVisitor, void *pContext ) noexcept

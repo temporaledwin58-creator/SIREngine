@@ -116,7 +116,7 @@ sirEditorWorkspaceResult_t SIREditorSceneWorkspace::finishOpen( size_t nSourceBy
 		rollbackOpen();
 		return SIR_EDITOR_WORKSPACE_INVALID_SCENE;
 	}
-	if ( nNodes == 0 || nNodes > UINT32_MAX / 2 ) {
+	if ( nNodes == 0 || nNodes > ( 1U << 30 ) ) {
 		rollbackOpen();
 		return SIR_EDITOR_WORKSPACE_INVALID_SCENE;
 	}

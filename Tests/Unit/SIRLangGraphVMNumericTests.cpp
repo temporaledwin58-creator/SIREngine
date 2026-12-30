@@ -563,7 +563,7 @@ static bool testVerifierTypeBranches( void ) noexcept
 	    { SIR_LANG_OP_ADD, SIR_LANG_VALUE_U16, SIR_LANG_VALUE_U16, SIR_LANG_VALUE_U16, 2, 1 },
 	    { SIR_LANG_OP_ADD, SIR_LANG_VALUE_U16, SIR_LANG_VALUE_U16, SIR_LANG_VALUE_U16, 0, 2 },
 	    { SIR_LANG_OP_EQUAL, SIR_LANG_VALUE_U16, SIR_LANG_VALUE_U16, SIR_LANG_VALUE_U16, 0, 1 },
-	    { SIR_LANG_OP_EQUAL, SIR_LANG_VALUE_F32, SIR_LANG_VALUE_F32, SIR_LANG_VALUE_BOOL, 0, 1 },
+	    { SIR_LANG_OP_EQUAL, SIR_LANG_VALUE_F32, SIR_LANG_VALUE_F64, SIR_LANG_VALUE_BOOL, 0, 1 },
 	    { SIR_LANG_OP_EQUAL, SIR_LANG_VALUE_U16, SIR_LANG_VALUE_U8, SIR_LANG_VALUE_BOOL, 0, 1 },
 	    { SIR_LANG_OP_EQUAL, SIR_LANG_VALUE_U16, SIR_LANG_VALUE_U16, SIR_LANG_VALUE_BOOL, 2, 1 },
 	    { SIR_LANG_OP_EQUAL, SIR_LANG_VALUE_U16, SIR_LANG_VALUE_U16, SIR_LANG_VALUE_BOOL, 0, 2 },
@@ -614,11 +614,81 @@ static bool testSignedPolarityBranches( void ) noexcept
 	return true;
 }
 
+static uint64_t f32Bits( float fValue ) noexcept
+{
+	uint32_t nLow = 0;
+	memcpy( &nLow, &fValue, sizeof( nLow ) );
+	return ( uint64_t )nLow;
+}
+
+static uint64_t f64Bits( double dValue ) noexcept
+{
+	uint64_t nBits = 0;
+	memcpy( &nBits, &dValue, sizeof( nBits ) );
+	return nBits;
+}
+
+static bool testFloatComparisonCase( sirLangValueKind_t eType, sirLangOpcode_t eOpcode, uint64_t nFirst, uint64_t nSecond,
+                                     uint64_t nExpected ) noexcept
+{
+	const sirLangCIRFunction_t function = { 5450, 0, 4, 3, 0, 0, SIR_LANG_VALUE_BOOL };
+	const sirLangCIRInstruction_t code[] = { { SIR_LANG_OP_CONST, eType, 0, 0, 0, 0, 0, nFirst, 1 },
+	                                         { SIR_LANG_OP_CONST, eType, 0, 1, 0, 0, 0, nSecond, 2 },
+	                                         { eOpcode, SIR_LANG_VALUE_BOOL, 0, 2, 0, 1, 0, 0, 3 },
+	                                         { SIR_LANG_OP_RETURN, SIR_LANG_VALUE_BOOL, 0, UINT32_MAX, 2, 0, 0, 0, 4 } };
+	const sirLangCIRProgram_t program = makeProgram( &function, code, 4 );
+	SIR_TEST_CHECK( SIRLangVerifyCIR( &program ) == SIR_LANG_VM_OK );
+	const sirLangVMRunResult_t result = SIRLangRunGraphVM( &program, makeInvocation( 5450 ) );
+	SIR_TEST_CHECK( result.eError == SIR_LANG_VM_OK && result.result.eType == SIR_LANG_VALUE_BOOL && result.result.nBits == nExpected );
+	return true;
+}
+
+static bool testFloatingPointArithmeticAndComparisons( void ) noexcept
+{
+	const sirLangNumericCase_t f32Cases[] = {
+	    { SIR_LANG_OP_ADD, f32Bits( 1.5f ), f32Bits( 2.25f ), f32Bits( 3.75f ), SIR_LANG_VM_OK },
+	    { SIR_LANG_OP_SUBTRACT, f32Bits( 1.5f ), f32Bits( 4.0f ), f32Bits( -2.5f ), SIR_LANG_VM_OK },
+	    { SIR_LANG_OP_MULTIPLY, f32Bits( -3.0f ), f32Bits( 2.5f ), f32Bits( -7.5f ), SIR_LANG_VM_OK },
+	    { SIR_LANG_OP_DIVIDE, f32Bits( 7.5f ), f32Bits( 2.5f ), f32Bits( 3.0f ), SIR_LANG_VM_OK },
+	    { SIR_LANG_OP_DIVIDE, f32Bits( 1.0f ), f32Bits( 0.0f ), 0, SIR_LANG_VM_DIVIDE_ZERO },
+	    { SIR_LANG_OP_DIVIDE, f32Bits( 1.0f ), f32Bits( -0.0f ), 0, SIR_LANG_VM_DIVIDE_ZERO },
+	    // Non-canonical NaN input produces canonical quiet NaN output.
+	    { SIR_LANG_OP_ADD, UINT64_C( 0x7fc00001 ), f32Bits( 1.0f ), UINT64_C( 0x7fc00000 ), SIR_LANG_VM_OK } };
+	for ( const sirLangNumericCase_t& test : f32Cases ) {
+		SIR_TEST_CHECK( testNumericCase( SIR_LANG_VALUE_F32, test ) );
+	}
+	const sirLangNumericCase_t f64Cases[] = {
+	    { SIR_LANG_OP_ADD, f64Bits( 1.25 ), f64Bits( 2.5 ), f64Bits( 3.75 ), SIR_LANG_VM_OK },
+	    { SIR_LANG_OP_SUBTRACT, f64Bits( 1.0 ), f64Bits( 3.5 ), f64Bits( -2.5 ), SIR_LANG_VM_OK },
+	    { SIR_LANG_OP_MULTIPLY, f64Bits( -2.0 ), f64Bits( 4.5 ), f64Bits( -9.0 ), SIR_LANG_VM_OK },
+	    { SIR_LANG_OP_DIVIDE, f64Bits( 9.0 ), f64Bits( 2.0 ), f64Bits( 4.5 ), SIR_LANG_VM_OK },
+	    { SIR_LANG_OP_DIVIDE, f64Bits( 1.0 ), f64Bits( 0.0 ), 0, SIR_LANG_VM_DIVIDE_ZERO },
+	    { SIR_LANG_OP_ADD, UINT64_C( 0x7ff8000000000001 ), f64Bits( 1.0 ), UINT64_C( 0x7ff8000000000000 ), SIR_LANG_VM_OK } };
+	for ( const sirLangNumericCase_t& test : f64Cases ) {
+		SIR_TEST_CHECK( testNumericCase( SIR_LANG_VALUE_F64, test ) );
+	}
+
+	// IEEE-754 comparisons: -0.0 == +0.0, NaN != NaN, negative ordering.
+	SIR_TEST_CHECK( testFloatComparisonCase( SIR_LANG_VALUE_F32, SIR_LANG_OP_EQUAL, f32Bits( -0.0f ), f32Bits( 0.0f ), 1 ) );
+	SIR_TEST_CHECK( testFloatComparisonCase( SIR_LANG_VALUE_F32, SIR_LANG_OP_EQUAL, UINT64_C( 0x7fc00000 ), UINT64_C( 0x7fc00000 ), 0 ) );
+	SIR_TEST_CHECK( testFloatComparisonCase( SIR_LANG_VALUE_F32, SIR_LANG_OP_LESS, f32Bits( -2.5f ), f32Bits( -1.0f ), 1 ) );
+	SIR_TEST_CHECK( testFloatComparisonCase( SIR_LANG_VALUE_F32, SIR_LANG_OP_LESS_EQUAL, f32Bits( 2.0f ), f32Bits( 2.0f ), 1 ) );
+	SIR_TEST_CHECK( testFloatComparisonCase( SIR_LANG_VALUE_F32, SIR_LANG_OP_LESS, UINT64_C( 0x7fc00000 ), f32Bits( 0.0f ), 0 ) );
+
+	SIR_TEST_CHECK( testFloatComparisonCase( SIR_LANG_VALUE_F64, SIR_LANG_OP_EQUAL, f64Bits( -0.0 ), f64Bits( 0.0 ), 1 ) );
+	SIR_TEST_CHECK( testFloatComparisonCase( SIR_LANG_VALUE_F64, SIR_LANG_OP_EQUAL, UINT64_C( 0x7ff8000000000000 ),
+	                                         UINT64_C( 0x7ff8000000000000 ), 0 ) );
+	SIR_TEST_CHECK( testFloatComparisonCase( SIR_LANG_VALUE_F64, SIR_LANG_OP_LESS, f64Bits( -10.5 ), f64Bits( 0.5 ), 1 ) );
+	SIR_TEST_CHECK( testFloatComparisonCase( SIR_LANG_VALUE_F64, SIR_LANG_OP_LESS_EQUAL, f64Bits( 3.5 ), f64Bits( 3.5 ), 1 ) );
+	return true;
+}
+
 int main( void )
 {
-	if ( !testIntegerWidths() || !testFloatingPointCanonicalConstants() || !testLogicAndComparisons() || !testRecursiveCallLimit() ||
-	     !testNativeDispatchContracts() || !testProgramFormatRejections() || !testProgramInputGuards() || !testVerifierOperandGuards() ||
-	     !testRuntimeInputGuards() || !testNativeOutputGuards() || !testVerifierTypeBranches() || !testSignedPolarityBranches() ) {
+	if ( !testIntegerWidths() || !testFloatingPointCanonicalConstants() || !testFloatingPointArithmeticAndComparisons() ||
+	     !testLogicAndComparisons() || !testRecursiveCallLimit() || !testNativeDispatchContracts() || !testProgramFormatRejections() ||
+	     !testProgramInputGuards() || !testVerifierOperandGuards() || !testRuntimeInputGuards() || !testNativeOutputGuards() ||
+	     !testVerifierTypeBranches() || !testSignedPolarityBranches() ) {
 		return 1;
 	}
 	puts( "GraphVM numeric and canonical constant tests passed" );

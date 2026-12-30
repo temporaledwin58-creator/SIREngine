@@ -696,6 +696,29 @@ sirGraphicsResult_t SIRFrameGraph::compile( const sirGraphicsCapabilities_t& cap
 		return eScheduleResult;
 	}
 
+	// Recompute transitions in the final topological execution order so
+	// explicit pass dependencies never leave an earlier scheduled pass
+	// without its required initial layout/state transition.
+	sirFrameGraphAccess_t szOrderedAccesses[SIR_FRAMEGRAPH_MAX_ACCESSES] = {};
+	uint32_t nOrderedAccessCount = 0;
+	for ( uint32_t iOrder = 0; iOrder < staged.nPassCount; ++iOrder ) {
+		const uint32_t iPass = staged.szPassOrder[iOrder];
+		for ( uint32_t iAccess = 0; iAccess < m_nAccessCount; ++iAccess ) {
+			if ( m_szAccesses[iAccess].nPass == iPass ) {
+				szOrderedAccesses[nOrderedAccessCount++] = m_szAccesses[iAccess];
+			}
+		}
+	}
+	staged.nTransitionCount = 0;
+	uint8_t szUnusedEdges[SIR_FRAMEGRAPH_MAX_PASSES * SIR_FRAMEGRAPH_MAX_PASSES] = {};
+	sirFrameGraphCompileContext_t orderedContext = { m_szResources, m_szPasses, szUnusedEdges, 8192, szLive };
+	for ( uint32_t iAccess = 0; iAccess < nOrderedAccessCount; ++iAccess ) {
+		const sirGraphicsResult_t eOrderedResult = sirFrameGraphCompileAccess( szOrderedAccesses, iAccess, &orderedContext, &staged );
+		if ( eOrderedResult != SIR_GRAPHICS_SUCCESS ) {
+			return eOrderedResult;
+		}
+	}
+
 	calculateLifetimes( &staged );
 	staged.pOwner = this;
 	staged.nOwnerIdentity = m_nIdentity;

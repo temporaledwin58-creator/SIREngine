@@ -26,6 +26,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 
 #include <Audio/SIRAudioBackend.h>
 #include <Audio/SIRAudioQueue.h>
+#include <Core/Platform/SIRSync.h>
 
 // All handle mutations, update(), and shutdown() are owner-thread operations.
 // Parameter submissions may be made by concurrent producers after init.
@@ -67,6 +68,7 @@ class SIRAudioResourceStore;
 class SIRAudioSystem
 {
 private:
+	mutable SIRMutex m_StateMutex;
 	sirAudioPlayingSlot_t *m_pPlaying = nullptr;
 	sirAudioSpatialSlot_t *m_pEmitters = nullptr;
 	sirAudioSpatialSlot_t *m_pListeners = nullptr;

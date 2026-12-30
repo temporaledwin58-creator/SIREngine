@@ -189,6 +189,8 @@ static uint32_t sirLangDeclarationName( const sirLangSyntaxTree_t *pTree, uint32
 	uint32_t iToken = iStart;
 	if ( node.eKind == SIR_LANG_SYNTAX_CONDITION_BANK ) {
 		iToken += 2;
+	} else if ( node.eKind == SIR_LANG_SYNTAX_FOR ) {
+		iToken += sirLangEqualToken( pTree, iStart + 1, "(" ) ? 2 : 1;
 	} else if ( node.eKind == SIR_LANG_SYNTAX_EVENT ) {
 		// Legacy hand-authored AST fixtures use "on Name"; the modern parser
 		// requires "on event Name". This does not accept legacy source syntax.
@@ -924,18 +926,20 @@ static void sirLangAnalyzeNode( sirLangSemanticState_t *pState, uint32_t iNode )
 		break;
 	}
 	case SIR_LANG_SYNTAX_WHEN:
+	case SIR_LANG_SYNTAX_WHILE:
 	case SIR_LANG_SYNTAX_FOR:
 	case SIR_LANG_SYNTAX_MUTATE: {
 		const bool bLoop = node.eKind == SIR_LANG_SYNTAX_FOR;
+		const uint32_t iChild = node.nFirstChild;
+		const sirLangValueKind_t eCondition = sirLangInferExpression( pState, iChild );
 		if ( bLoop && !sirLangPushScope( pState, iNode ) ) {
 			break;
 		}
 		if ( bLoop ) {
-			sirLangDeclare( pState, iNode, { iNode, SIR_LANG_SYMBOL_LOCAL, SIR_LANG_VALUE_UNKNOWN } );
+			sirLangDeclare( pState, iNode, { iNode, SIR_LANG_SYMBOL_LOCAL, eCondition } );
 		}
-		const uint32_t iChild = node.nFirstChild;
-		const sirLangValueKind_t eCondition = sirLangInferExpression( pState, iChild );
-		if ( node.eKind == SIR_LANG_SYNTAX_WHEN && eCondition != SIR_LANG_VALUE_BOOL && eCondition != SIR_LANG_VALUE_UNKNOWN ) {
+		if ( ( node.eKind == SIR_LANG_SYNTAX_WHEN || node.eKind == SIR_LANG_SYNTAX_WHILE ) && eCondition != SIR_LANG_VALUE_BOOL &&
+		     eCondition != SIR_LANG_VALUE_UNKNOWN ) {
 			sirLangSemanticReport( pState, SIR_LANG_SEMANTIC_TYPE_MISMATCH, iNode );
 		}
 		for ( uint32_t iOther = sirLangNextChild( pState, iChild ); iOther != SIR_LANG_INVALID_INDEX;

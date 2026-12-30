@@ -15,11 +15,107 @@ of merchantability, fitness for a particular purpose and noninfringement.
 
 #include <Scripting/Language/SIRLangGraphVM.h>
 #include <limits.h>
+#include <math.h>
 #include <string.h>
 
 static bool sirLangIsInteger( sirLangValueKind_t eType ) noexcept
 {
 	return eType >= SIR_LANG_VALUE_I8 && eType <= SIR_LANG_VALUE_U64;
+}
+
+static bool sirLangIsFloat( sirLangValueKind_t eType ) noexcept
+{
+	return eType == SIR_LANG_VALUE_F32 || eType == SIR_LANG_VALUE_F64;
+}
+
+static float sirLangBitsToF32( uint64_t nBits ) noexcept
+{
+	const uint32_t nLow = ( uint32_t )( nBits & UINT32_MAX );
+	float fValue = 0.0f;
+	memcpy( &fValue, &nLow, sizeof( fValue ) );
+	return fValue;
+}
+
+static uint64_t sirLangF32ToBits( float fValue ) noexcept
+{
+	if ( isnan( fValue ) ) {
+		return UINT64_C( 0x7fc00000 );
+	}
+	uint32_t nLow = 0;
+	memcpy( &nLow, &fValue, sizeof( nLow ) );
+	return ( uint64_t )nLow;
+}
+
+static double sirLangBitsToF64( uint64_t nBits ) noexcept
+{
+	double dValue = 0.0;
+	memcpy( &dValue, &nBits, sizeof( dValue ) );
+	return dValue;
+}
+
+static uint64_t sirLangF64ToBits( double dValue ) noexcept
+{
+	if ( isnan( dValue ) ) {
+		return UINT64_C( 0x7ff8000000000000 );
+	}
+	uint64_t nBits = 0;
+	memcpy( &nBits, &dValue, sizeof( nBits ) );
+	return nBits;
+}
+
+static sirLangVMError_t sirLangFloatOperation( const sirLangCIRInstruction_t& instruction, const sirLangVMValue_t& first,
+                                               const sirLangVMValue_t& second, sirLangVMValue_t *pResult ) noexcept
+{
+	if ( instruction.eType == SIR_LANG_VALUE_F32 ) {
+		const float fA = sirLangBitsToF32( first.nBits );
+		const float fB = sirLangBitsToF32( second.nBits );
+		float fOut = 0.0f;
+		switch ( instruction.eOpcode ) {
+		case SIR_LANG_OP_ADD:
+			fOut = fA + fB;
+			break;
+		case SIR_LANG_OP_SUBTRACT:
+			fOut = fA - fB;
+			break;
+		case SIR_LANG_OP_MULTIPLY:
+			fOut = fA * fB;
+			break;
+		case SIR_LANG_OP_DIVIDE:
+			if ( fB == 0.0f ) {
+				return SIR_LANG_VM_DIVIDE_ZERO;
+			}
+			fOut = fA / fB;
+			break;
+		default:
+			return SIR_LANG_VM_INVALID_OPCODE;
+		}
+		*pResult = { sirLangF32ToBits( fOut ), SIR_LANG_VALUE_F32 };
+		return SIR_LANG_VM_OK;
+	}
+	const double dA = sirLangBitsToF64( first.nBits );
+	const double dB = sirLangBitsToF64( second.nBits );
+	double dOut = 0.0;
+	switch ( instruction.eOpcode ) {
+	case SIR_LANG_OP_ADD:
+		dOut = dA + dB;
+		break;
+	case SIR_LANG_OP_SUBTRACT:
+		dOut = dA - dB;
+		break;
+	case SIR_LANG_OP_MULTIPLY:
+		dOut = dA * dB;
+		break;
+	case SIR_LANG_OP_DIVIDE:
+		if ( dB == 0.0 ) {
+			return SIR_LANG_VM_DIVIDE_ZERO;
+		}
+		dOut = dA / dB;
+		break;
+	default:
+		return SIR_LANG_VM_INVALID_OPCODE;
+	}
+	*pResult = { sirLangF64ToBits( dOut ), SIR_LANG_VALUE_F64 };
+	return SIR_LANG_VM_OK;
 }
 
 static bool sirLangIsSignedInteger( sirLangValueKind_t eType ) noexcept
@@ -163,18 +259,19 @@ static sirLangVMError_t sirLangVerifyInstruction( const sirLangCIRProgram_t *pPr
 	case SIR_LANG_OP_SUBTRACT:
 	case SIR_LANG_OP_MULTIPLY:
 	case SIR_LANG_OP_DIVIDE:
-		return bFirstValid && bSecondValid && sirLangIsInteger( eType ) && registers.pRegisterTypes[iA] == eType &&
-		               registers.pRegisterTypes[iB] == eType
+		return bFirstValid && bSecondValid && ( sirLangIsInteger( eType ) || sirLangIsFloat( eType ) ) &&
+		               registers.pRegisterTypes[iA] == eType && registers.pRegisterTypes[iB] == eType
 		           ? SIR_LANG_VM_OK
-				   : SIR_LANG_VM_INVALID_TYPE;
+		           : SIR_LANG_VM_INVALID_TYPE;
 	case SIR_LANG_OP_EQUAL:
 	case SIR_LANG_OP_LESS:
 	case SIR_LANG_OP_LESS_EQUAL:
 		return bFirstValid && bSecondValid && eType == SIR_LANG_VALUE_BOOL &&
-		               ( sirLangIsInteger( registers.pRegisterTypes[iA] ) || registers.pRegisterTypes[iA] == SIR_LANG_VALUE_BOOL ) &&
+		               ( sirLangIsInteger( registers.pRegisterTypes[iA] ) || sirLangIsFloat( registers.pRegisterTypes[iA] ) ||
+		                 registers.pRegisterTypes[iA] == SIR_LANG_VALUE_BOOL ) &&
 		               registers.pRegisterTypes[iA] == registers.pRegisterTypes[iB]
 		           ? SIR_LANG_VM_OK
-				   : SIR_LANG_VM_INVALID_TYPE;
+		           : SIR_LANG_VM_INVALID_TYPE;
 	case SIR_LANG_OP_NOT:
 		return bFirstValid && registers.pRegisterTypes[iA] == SIR_LANG_VALUE_BOOL && eType == SIR_LANG_VALUE_BOOL
 		           ? SIR_LANG_VM_OK
@@ -288,21 +385,35 @@ sirLangVMError_t SIRLangVerifyCIR( const sirLangCIRProgram_t *pProgram ) noexcep
 			}
 		}
 		sirLangValueKind_t szRegTypes[SIR_LANG_VM_MAX_REGISTERS] = {};
+		uint64_t nAllDefinitions = 0;
+		for ( uint32_t i = function.iFirstInstruction; i < function.iFirstInstruction + function.nInstructionCount; ++i ) {
+			const sirLangCIRInstruction_t& instruction = pProgram->pInstructions[i];
+			if ( sirLangIsDefinition( instruction.eOpcode ) ) {
+				if ( instruction.iDestination >= function.nRegisterCount || !sirLangValidRuntimeType( instruction.eType ) ) {
+					return SIR_LANG_VM_INVALID_REGISTER;
+				}
+				const uint64_t nBit = UINT64_C( 1 ) << instruction.iDestination;
+				if ( nAllDefinitions & nBit ) {
+					return SIR_LANG_VM_INVALID_REGISTER;
+				}
+				nAllDefinitions |= nBit;
+				szRegTypes[instruction.iDestination] = instruction.eType;
+			}
+		}
 		uint64_t nDefinitions = 0;
 		for ( uint32_t i = function.iFirstInstruction; i < function.iFirstInstruction + function.nInstructionCount; ++i ) {
 			const sirLangCIRInstruction_t& instruction = pProgram->pInstructions[i];
-			const sirLangVerifierRegisters_t registers = { szRegTypes, nDefinitions, function.nRegisterCount };
+			// Loop-header PHI nodes may reference a backedge register defined
+			// later in the function; the meet-over-all-predecessors dataflow
+			// pass below proves every predecessor defines its incoming register.
+			const uint64_t nVisible = instruction.eOpcode == SIR_LANG_OP_PHI ? nAllDefinitions : nDefinitions;
+			const sirLangVerifierRegisters_t registers = { szRegTypes, nVisible, function.nRegisterCount };
 			const sirLangVMError_t eError = sirLangVerifyInstruction( pProgram, function, instruction, registers );
 			if ( eError != SIR_LANG_VM_OK ) {
 				return eError;
 			}
 			if ( sirLangIsDefinition( instruction.eOpcode ) ) {
-				const uint64_t nBit = UINT64_C( 1 ) << instruction.iDestination;
-				if ( nDefinitions & nBit ) {
-					return SIR_LANG_VM_INVALID_REGISTER;
-				}
-				nDefinitions |= nBit;
-				szRegTypes[instruction.iDestination] = instruction.eType;
+				nDefinitions |= UINT64_C( 1 ) << instruction.iDestination;
 			}
 		}
 		if ( pProgram->pInstructions[function.iFirstInstruction + function.nInstructionCount - 1].eOpcode != SIR_LANG_OP_RETURN &&
@@ -371,7 +482,8 @@ sirLangVMError_t SIRLangVerifyCIR( const sirLangCIRProgram_t *pProgram ) noexcep
 				while ( iJoin > 0 && pProgram->pInstructions[function.iFirstInstruction + iJoin - 1].eOpcode == SIR_LANG_OP_PHI ) {
 					--iJoin;
 				}
-				if ( ins.nAuxiliary < function.iFirstInstruction || ins.nAuxiliary >= function.iFirstInstruction + iJoin ) {
+				if ( ins.nAuxiliary < function.iFirstInstruction ||
+				     ins.nAuxiliary >= function.iFirstInstruction + function.nInstructionCount ) {
 					return SIR_LANG_VM_INVALID_CONTROL_FLOW;
 				}
 				const sirLangCIRInstruction_t& thenJump = pProgram->pInstructions[ins.nAuxiliary];
@@ -646,18 +758,36 @@ sirLangVMRunResult_t SIRLangRunGraphVM( const sirLangCIRProgram_t *pProgram, con
 		case SIR_LANG_OP_SUBTRACT:
 		case SIR_LANG_OP_MULTIPLY:
 		case SIR_LANG_OP_DIVIDE:
-			output.eError = sirLangIntegerOperation( ins, first, second, &value );
+			output.eError = sirLangIsFloat( ins.eType ) ? sirLangFloatOperation( ins, first, second, &value )
+			                                            : sirLangIntegerOperation( ins, first, second, &value );
 			if ( output.eError != SIR_LANG_VM_OK ) {
 				return output;
 			}
 			break;
-		case SIR_LANG_OP_EQUAL:
-			value = { first.nBits == second.nBits ? 1U : 0U, SIR_LANG_VALUE_BOOL };
+		case SIR_LANG_OP_EQUAL: {
+			bool bEqual = false;
+			if ( first.eType == SIR_LANG_VALUE_F32 ) {
+				bEqual = sirLangBitsToF32( first.nBits ) == sirLangBitsToF32( second.nBits );
+			} else if ( first.eType == SIR_LANG_VALUE_F64 ) {
+				bEqual = sirLangBitsToF64( first.nBits ) == sirLangBitsToF64( second.nBits );
+			} else {
+				bEqual = first.nBits == second.nBits;
+			}
+			value = { bEqual ? 1U : 0U, SIR_LANG_VALUE_BOOL };
 			break;
+		}
 		case SIR_LANG_OP_LESS:
 		case SIR_LANG_OP_LESS_EQUAL: {
 			bool bCompare = false;
-			if ( sirLangIsSignedInteger( first.eType ) ) {
+			if ( first.eType == SIR_LANG_VALUE_F32 ) {
+				const float fA = sirLangBitsToF32( first.nBits );
+				const float fB = sirLangBitsToF32( second.nBits );
+				bCompare = ins.eOpcode == SIR_LANG_OP_LESS ? fA < fB : fA <= fB;
+			} else if ( first.eType == SIR_LANG_VALUE_F64 ) {
+				const double dA = sirLangBitsToF64( first.nBits );
+				const double dB = sirLangBitsToF64( second.nBits );
+				bCompare = ins.eOpcode == SIR_LANG_OP_LESS ? dA < dB : dA <= dB;
+			} else if ( sirLangIsSignedInteger( first.eType ) ) {
 				const uint32_t nWidth = sirLangIntegerWidth( first.eType );
 				const int64_t nA = sirLangReadSigned( first.nBits, nWidth );
 				const int64_t nB = sirLangReadSigned( second.nBits, nWidth );

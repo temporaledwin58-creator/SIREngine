@@ -138,7 +138,7 @@ bool SIRWindowsRawBackend::processMessage( SIRInputService& service, uint32_t nM
 	}
 	if ( nMessage == WM_INPUT_DEVICE_CHANGE && nWParam == GIDC_REMOVAL ) {
 		sirInputDeviceId_t h = {};
-		const uint64_t nNative = ( uint64_t )nLParam;
+		const uint64_t nNative = ( uint64_t )( uintptr_t )nLParam;
 		bool bRemoved = false;
 		if ( service.findDevice( id(), nNative, &h ) ) {
 			bRemoved = service.disconnect( id(), h );

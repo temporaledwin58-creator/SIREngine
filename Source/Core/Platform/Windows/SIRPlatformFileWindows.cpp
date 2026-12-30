@@ -432,11 +432,18 @@ sirFileResult_t SIRPlatformFile::remove( const char *pszUtf8Path ) noexcept
 
 sirFileResult_t SIRPlatformFile::renameReplace( const char *pszOldPath, const char *pszNewPath ) noexcept
 {
-	wchar_t szOld[32768];
-	wchar_t szNew[32768];
-	if ( !sirFileConvertPathWindows( pszOldPath, szOld, 32768 ) || !sirFileConvertPathWindows( pszNewPath, szNew, 32768 ) ) {
-		return SIR_FILE_INVALID_ARGUMENT;
+	HANDLE hHeap = GetProcessHeap();
+	wchar_t *pBuffers = ( wchar_t * )HeapAlloc( hHeap, 0, sizeof( wchar_t ) * 32768 * 2 );
+	if ( pBuffers == nullptr ) {
+		return SIR_FILE_IO_ERROR;
 	}
-	return MoveFileExW( szOld, szNew, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH ) ? SIR_FILE_OK
-	                                                                                       : sirFileErrorWindows( GetLastError() );
+	wchar_t *pszOld = pBuffers;
+	wchar_t *pszNew = pBuffers + 32768;
+	sirFileResult_t eResult = SIR_FILE_INVALID_ARGUMENT;
+	if ( sirFileConvertPathWindows( pszOldPath, pszOld, 32768 ) && sirFileConvertPathWindows( pszNewPath, pszNew, 32768 ) ) {
+		eResult = MoveFileExW( pszOld, pszNew, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH ) ? SIR_FILE_OK
+		                                                                                            : sirFileErrorWindows( GetLastError() );
+	}
+	HeapFree( hHeap, 0, pBuffers );
+	return eResult;
 }

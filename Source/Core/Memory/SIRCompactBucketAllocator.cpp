@@ -462,7 +462,7 @@ SIRAtomic<uint64_t> *SIRCompactBucketAllocator::allocateStateBlock( void )
 			}
 			pPage->nSlots = m_nStateSlotsPerPage;
 			pPage->nUsed = 0;
-			pPage->nFreeBits = ( 1ull << pPage->nSlots ) - 1ull;
+			pPage->nFreeBits = pPage->nSlots >= 64 ? UINT64_MAX : ( ( 1ull << pPage->nSlots ) - 1ull );
 		}
 #if defined( _MSC_VER )
 		unsigned long nSlot = 0;
@@ -550,7 +550,7 @@ void SIRCompactBucketAllocator::unlinkPartial( uint32_t nSeat, uint32_t nClass, 
 // The top bit closes the slab to remote producers before state storage is
 // recycled. An entering producer holds a reference until its queue publication
 // is visible. The epoch check rejects a token resolved before slab reuse.
-bool SIRCompactBucketAllocator::enterProducer( uint32_t nSlab, uint32_t nEpoch )
+bool SIRCompactBucketAllocator::enterProducer( uint32_t nSlab, uint32_t nEpoch ) const
 {
 	sirBucketSlab_t& slab = ( *loadSlab( nSlab ) );
 	uint32_t nOld = slab.nAccessGate.load( SIR_MEMORY_ORDER_ACQUIRE );
@@ -569,7 +569,7 @@ bool SIRCompactBucketAllocator::enterProducer( uint32_t nSlab, uint32_t nEpoch )
 	return false;
 }
 
-void SIRCompactBucketAllocator::exitProducer( uint32_t nSlab )
+void SIRCompactBucketAllocator::exitProducer( uint32_t nSlab ) const
 {
 	( *loadSlab( nSlab ) ).nAccessGate.fetchSub( 1, SIR_MEMORY_ORDER_RELEASE );
 }
@@ -803,7 +803,12 @@ uint32_t SIRCompactBucketAllocator::getMinimumAlignment( void ) const
 uint32_t SIRCompactBucketAllocator::getUsableSize( const void *pMemory ) const
 {
 	sirSlotLocation_t loc = {};
-	return resolve( pMemory, &loc ) && loadState( loc.nSlab, loc.nSlot ) == 1 ? m_nClassStride[loc.nClass] : 0;
+	if ( !resolve( pMemory, &loc ) || !enterProducer( loc.nSlab, loc.nEpoch ) ) {
+		return 0;
+	}
+	const uint32_t nResult = loadState( loc.nSlab, loc.nSlot ) == 1 ? m_nClassStride[loc.nClass] : 0;
+	exitProducer( loc.nSlab );
+	return nResult;
 }
 
 void SIRCompactBucketAllocator::makeNeutral( uint32_t nSlab )

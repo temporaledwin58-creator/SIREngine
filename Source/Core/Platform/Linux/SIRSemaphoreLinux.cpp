@@ -98,16 +98,28 @@ sirSemaphoreResult_t SIRSemaphore::waitFor( uint32_t nMilliseconds ) noexcept
 		return tryWait();
 	}
 	struct timespec deadline = {};
+#if defined( __GLIBC__ ) && ( __GLIBC__ > 2 || ( __GLIBC__ == 2 && __GLIBC_MINOR__ >= 30 ) )
+	if ( clock_gettime( CLOCK_MONOTONIC, &deadline ) != 0 ) {
+		return SIR_SEMAPHORE_OS_ERROR;
+	}
+#else
 	if ( clock_gettime( CLOCK_REALTIME, &deadline ) != 0 ) {
 		return SIR_SEMAPHORE_OS_ERROR;
 	}
+#endif
 	const uint64_t nNanoseconds = ( uint64_t )deadline.tv_nsec + ( ( uint64_t )nMilliseconds % 1000 ) * 1000000ULL;
 	deadline.tv_sec += ( time_t )( nMilliseconds / 1000 ) + ( time_t )( nNanoseconds / 1000000000ULL );
 	deadline.tv_nsec = ( long )( nNanoseconds % 1000000000ULL );
 	for ( ;; ) {
+#if defined( __GLIBC__ ) && ( __GLIBC__ > 2 || ( __GLIBC__ == 2 && __GLIBC_MINOR__ >= 30 ) )
+		if ( sem_clockwait( &m_Semaphore, CLOCK_MONOTONIC, &deadline ) == 0 ) {
+			return SIR_SEMAPHORE_OK;
+		}
+#else
 		if ( sem_timedwait( &m_Semaphore, &deadline ) == 0 ) {
 			return SIR_SEMAPHORE_OK;
 		}
+#endif
 		if ( errno == ETIMEDOUT ) {
 			return SIR_SEMAPHORE_TIMED_OUT;
 		}

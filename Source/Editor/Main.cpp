@@ -14,19 +14,23 @@ of merchantability, fitness for a particular purpose and noninfringement.
 */
 
 #include <Editor/Host/SIREditorSceneWorkspace.h>
+#include <Editor/Scene/SIREditorFileSave.h>
+#include <SIRGLWindow.h>
 
 #include <Core/Memory/SIRMemoryManager.h>
 #include <Core/Memory/SIRMemorySegment.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void sirEditorPrintHelp( void ) noexcept
 {
 	puts( "Usage: SIREditor --inspect-scene <path.tscn>" );
+	puts( "       SIREditor --view-scene <path.tscn>" );
 	puts( "       SIREditor --version" );
 	puts( "       SIREditor --help" );
-	puts( "Inspect the native SIREngine scene intake without altering the source file." );
+	puts( "Inspect or preview the native SIREngine scene intake without altering the source file." );
 }
 
 static void sirEditorPrintSceneNodes( const SIREditorSceneWorkspace& workspace ) noexcept
@@ -69,7 +73,139 @@ static void sirEditorPrintResources( const SIREditorSceneWorkspace& workspace ) 
 	}
 }
 
-static int sirEditorInspectScene( const char *pszPath ) noexcept
+typedef struct sirEditorViewportSaveContext_s
+{
+	const char *pszPath;
+	const char *pszSource;
+	size_t nSourceBytes;
+} sirEditorViewportSaveContext_t;
+
+static void sirEditorParseSavedViewportPositions( const char *pszSource, size_t nSourceBytes, sirGLSceneNodeVisual_t *pVisuals,
+                                                  uint32_t nVisualCount ) noexcept
+{
+	if ( pszSource == nullptr || pVisuals == nullptr || nVisualCount == 0 ) {
+		return;
+	}
+	int32_t iCurrentNode = -1;
+	size_t iPos = 0;
+	while ( iPos < nSourceBytes ) {
+		size_t iLineEnd = iPos;
+		while ( iLineEnd < nSourceBytes && pszSource[iLineEnd] != '\n' ) {
+			++iLineEnd;
+		}
+		const size_t nLineLen = iLineEnd - iPos;
+		const char *pszLine = pszSource + iPos;
+		if ( nLineLen >= 6 && memcmp( pszLine, "[node ", 6 ) == 0 ) {
+			++iCurrentNode;
+		} else if ( nLineLen > 0 && pszLine[0] == '[' ) {
+			iCurrentNode = -1;
+		} else if ( iCurrentNode >= 0 && ( uint32_t )iCurrentNode < nVisualCount ) {
+			static constexpr char SZ_PREFIX[] = "# sir_viewport_pos = Vector3(";
+			constexpr size_t N_PREFIX = sizeof( SZ_PREFIX ) - 1;
+			if ( nLineLen > N_PREFIX && memcmp( pszLine, SZ_PREFIX, N_PREFIX ) == 0 ) {
+				char szBuf[128] = {};
+				const size_t nCopy = nLineLen < sizeof( szBuf ) - 1 ? nLineLen : sizeof( szBuf ) - 1;
+				memcpy( szBuf, pszLine, nCopy );
+				float fx = 0.0f, fy = 0.0f, fz = 0.0f;
+				if ( sscanf( szBuf + N_PREFIX, "%f, %f, %f)", &fx, &fy, &fz ) == 3 ) {
+					pVisuals[iCurrentNode].fPos[0] = fx;
+					pVisuals[iCurrentNode].fPos[1] = fy;
+					pVisuals[iCurrentNode].fPos[2] = fz;
+				}
+			}
+		}
+		iPos = iLineEnd < nSourceBytes ? iLineEnd + 1 : nSourceBytes;
+	}
+}
+
+static bool sirEditorSaveViewportScene( const sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount, void *pUser ) noexcept
+{
+	const sirEditorViewportSaveContext_t *pCtx = ( const sirEditorViewportSaveContext_t * )pUser;
+	if ( pCtx == nullptr || pCtx->pszPath == nullptr || pCtx->pszSource == nullptr || pNodes == nullptr ) {
+		return false;
+	}
+	const size_t nCapacity = pCtx->nSourceBytes + ( size_t )nNodeCount * 96 + 256;
+	char *pOut = ( char * )malloc( nCapacity );
+	if ( pOut == nullptr ) {
+		return false;
+	}
+	size_t nUsed = 0;
+	auto appendBytes = [&]( const char *pSrc, size_t nLen ) -> bool {
+		if ( nUsed + nLen > nCapacity ) {
+			return false;
+		}
+		memcpy( pOut + nUsed, pSrc, nLen );
+		nUsed += nLen;
+		return true;
+	};
+
+	static constexpr char SZ_PREFIX[] = "# sir_viewport_pos = Vector3(";
+	constexpr size_t N_PREFIX = sizeof( SZ_PREFIX ) - 1;
+	int32_t iCurrentNode = -1;
+	size_t iPos = 0;
+	bool bOk = true;
+	while ( iPos < pCtx->nSourceBytes && bOk ) {
+		size_t iLineEnd = iPos;
+		while ( iLineEnd < pCtx->nSourceBytes && pCtx->pszSource[iLineEnd] != '\n' ) {
+			++iLineEnd;
+		}
+		const size_t nRawLen = iLineEnd - iPos;
+		const size_t nWithNl = iLineEnd < pCtx->nSourceBytes ? nRawLen + 1 : nRawLen;
+		const char *pszLine = pCtx->pszSource + iPos;
+
+		if ( iCurrentNode >= 0 && nRawLen > N_PREFIX && memcmp( pszLine, SZ_PREFIX, N_PREFIX ) == 0 ) {
+			// Skip old viewport position metadata; the updated line was emitted right after [node ...].
+			iPos = iLineEnd < pCtx->nSourceBytes ? iLineEnd + 1 : pCtx->nSourceBytes;
+			continue;
+		}
+
+		bOk = appendBytes( pszLine, nWithNl );
+		if ( bOk && nRawLen >= 6 && memcmp( pszLine, "[node ", 6 ) == 0 ) {
+			++iCurrentNode;
+			if ( ( uint32_t )iCurrentNode < nNodeCount ) {
+				if ( iLineEnd == pCtx->nSourceBytes ) {
+					bOk = appendBytes( "\n", 1 );
+				}
+				char szPosLine[96] = {};
+				const int nLen = snprintf( szPosLine, sizeof( szPosLine ), "# sir_viewport_pos = Vector3(%.3f, %.3f, %.3f)\n",
+				                           ( double )pNodes[iCurrentNode].fPos[0], ( double )pNodes[iCurrentNode].fPos[1],
+				                           ( double )pNodes[iCurrentNode].fPos[2] );
+				if ( bOk && nLen > 0 ) {
+					bOk = appendBytes( szPosLine, ( size_t )nLen );
+				}
+			}
+		} else if ( nRawLen > 0 && pszLine[0] == '[' ) {
+			iCurrentNode = -1;
+		}
+		iPos = iLineEnd < pCtx->nSourceBytes ? iLineEnd + 1 : pCtx->nSourceBytes;
+	}
+
+	if ( !bOk ) {
+		free( pOut );
+		fputs( "SIREditor: failed to serialize viewport transforms\n", stderr );
+		return false;
+	}
+
+	char szTempPath[512] = {};
+	snprintf( szTempPath, sizeof( szTempPath ), "%s.sir_tmp", pCtx->pszPath );
+	sirEditorFileWriteRequest_t request = {};
+	request.pszDestination = pCtx->pszPath;
+	request.pszTemporary = szTempPath;
+	request.pBytes = pOut;
+	request.nBytes = nUsed;
+	const sirEditorFileSaveResult_t eSave = sirEditorWriteFileAtomically( request );
+	free( pOut );
+	if ( eSave == SIR_EDITOR_FILE_SAVE_OK ) {
+		printf( "SIREditor: atomically saved %u node transforms to %s\n", nNodeCount, pCtx->pszPath );
+		fflush( stdout );
+		return true;
+	}
+	fprintf( stderr, "SIREditor: atomic save failed for %s (code %u)\n", pCtx->pszPath, ( unsigned )eSave );
+	fflush( stderr );
+	return false;
+}
+
+static int sirEditorInspectScene( const char *pszPath, bool bOpenViewport ) noexcept
 {
 	constexpr uint64_t N_MIB = UINT64_C( 1024 ) * 1024;
 	SIRMemoryManager memory;
@@ -102,7 +238,65 @@ static int sirEditorInspectScene( const char *pszPath ) noexcept
 	printf( "Visible hierarchy rows: %u\n", workspace.getHierarchy().getVisibleCount() );
 	sirEditorPrintSceneNodes( workspace );
 	sirEditorPrintResources( workspace );
-	return 0;
+
+	if ( !bOpenViewport ) {
+		return 0;
+	}
+
+	static constexpr float s_szPalette[][3] = {
+	    { 0.24f, 0.78f, 0.94f }, // root: cyan
+	    { 0.28f, 0.86f, 0.56f }, // depth 1: emerald
+	    { 0.96f, 0.74f, 0.24f }, // depth 2: amber
+	    { 0.72f, 0.52f, 0.96f }, // depth 3: violet
+	    { 0.94f, 0.42f, 0.42f }  // deeper: coral
+	};
+	const sirEditorTextSceneIndex_t& index = workspace.getSceneIndex();
+	const char *pszSource = workspace.getSource();
+	const uint32_t nVisualCount = index.nNodeCount < 64 ? index.nNodeCount : 64;
+	sirGLSceneNodeVisual_t szVisuals[64] = {};
+	for ( uint32_t iNode = 0; iNode < nVisualCount; ++iNode ) {
+		const sirEditorTextSceneNode_t& entry = index.storage.pNodes[iNode];
+		const char *pszNodePath = index.storage.pszPaths + entry.nPathOffset;
+		uint32_t nDepth = 0;
+		uint32_t nParentIdx = UINT32_MAX;
+		if ( entry.node.nParentId != 0 ) {
+			nDepth = 1;
+			for ( uint32_t iChar = 0; iChar < entry.nPathLength; ++iChar ) {
+				if ( pszNodePath[iChar] == '/' ) {
+					++nDepth;
+				}
+			}
+			for ( uint32_t iCandidate = 0; iCandidate < nVisualCount; ++iCandidate ) {
+				if ( index.storage.pNodes[iCandidate].node.nId == entry.node.nParentId ) {
+					nParentIdx = iCandidate;
+					break;
+				}
+			}
+		}
+		const float fOffsetX = ( ( float )iNode - ( float )( nVisualCount - 1 ) * 0.5f ) * 1.45f;
+		const float fHeight = 0.65f + ( float )nDepth * 0.85f;
+		const float fOffsetZ = ( float )( iNode % 3 ) * 0.75f - 0.75f;
+		const uint32_t iColor = nDepth < 5 ? nDepth : 4;
+		szVisuals[iNode] = {};
+		szVisuals[iNode].fPos[0] = fOffsetX;
+		szVisuals[iNode].fPos[1] = fHeight;
+		szVisuals[iNode].fPos[2] = fOffsetZ;
+		szVisuals[iNode].fScale = nDepth == 0 ? 1.10f : 0.75f;
+		szVisuals[iNode].fColor[0] = s_szPalette[iColor][0];
+		szVisuals[iNode].fColor[1] = s_szPalette[iColor][1];
+		szVisuals[iNode].fColor[2] = s_szPalette[iColor][2];
+		szVisuals[iNode].nParentIndex = nParentIdx;
+		const uint32_t nCopy = entry.nNameLength < sizeof( szVisuals[iNode].szName ) - 1 ? entry.nNameLength
+		                                                                                 : ( uint32_t )( sizeof( szVisuals[iNode].szName ) - 1 );
+		memcpy( szVisuals[iNode].szName, pszSource + entry.nNameOffset, nCopy );
+		szVisuals[iNode].szName[nCopy] = '\0';
+	}
+	sirEditorParseSavedViewportPositions( pszSource, workspace.getSourceBytes(), szVisuals, nVisualCount );
+	sirEditorViewportSaveContext_t saveCtx = { pszPath, pszSource, workspace.getSourceBytes() };
+	const sirGLViewportCallbacks_t callbacks = { sirEditorSaveViewportScene, nullptr, &saveCtx };
+	char szTitle[160] = {};
+	snprintf( szTitle, sizeof( szTitle ), "SIREditor %s (%u nodes)", SIR_VERSION, index.nNodeCount );
+	return sirRunOpenGLSceneViewport( szTitle, szVisuals, nVisualCount, &callbacks );
 }
 
 int main( int nArgs, char **pszArgs )
@@ -116,7 +310,10 @@ int main( int nArgs, char **pszArgs )
 		return 0;
 	}
 	if ( nArgs == 3 && strcmp( pszArgs[1], "--inspect-scene" ) == 0 ) {
-		return sirEditorInspectScene( pszArgs[2] );
+		return sirEditorInspectScene( pszArgs[2], false );
+	}
+	if ( nArgs == 3 && strcmp( pszArgs[1], "--view-scene" ) == 0 ) {
+		return sirEditorInspectScene( pszArgs[2], true );
 	}
 	sirEditorPrintHelp();
 	return 2;

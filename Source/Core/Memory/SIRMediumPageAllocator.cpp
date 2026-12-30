@@ -158,7 +158,7 @@ void *SIRMediumPageAllocator::alloc( uint32_t nBytes, uint32_t nAlignment )
 					if ( nSize - nUsed >= 32 ) {
 						nFinal = ( ( uint32_t )( nUsed ) );
 						const uint32_t nTail = n + nFinal;
-						*block( i, nTail ) = { nFinal, nSize - nFinal | SIR_FREE, SIR_NONE, SIR_NONE };
+						*block( i, nTail ) = { nFinal, ( nSize - nFinal ) | SIR_FREE, SIR_NONE, SIR_NONE };
 						insertFree( i, nTail );
 					}
 					*pBlock = { nPrev, nFinal, ( ( uint32_t )( nUser - nStart ) ), 0 };

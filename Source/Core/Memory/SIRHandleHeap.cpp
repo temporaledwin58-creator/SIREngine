@@ -446,15 +446,14 @@ bool SIRHandleHeap::prepareBlock( uint32_t nOffset, uint32_t nBytes, uint32_t nA
                                   uint32_t *pBlockBytes ) const
 {
 	uint64_t nAligned = 0;
-	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) || ( uint64_t )( nAlignment ) > UINTPTR_MAX ||
+	if ( !SIR_IS_POWER_OF_TWO( nAlignment ) ||
 	     ( uint64_t )( ( ( uintptr_t )( m_pBase ) ) + nOffset ) > UINTPTR_MAX - ( ( uint64_t )( nAlignment )-1 ) ) {
 		return false;
 	}
 	nAligned = SIR_ALIGN_UP( ( ( uintptr_t )( m_pBase ) ) + nOffset, nAlignment );
 	const uint64_t nUserOffset = nAligned - ( ( uintptr_t )( m_pBase ) );
 	uint64_t nEnd = 0;
-	if ( !SIR_IS_POWER_OF_TWO( 16 ) || ( uint64_t )( 16 ) > UINTPTR_MAX ||
-	     ( uint64_t )( nUserOffset + nBytes ) > UINTPTR_MAX - ( ( uint64_t )( 16 ) - 1 ) ) {
+	if ( ( uint64_t )( nUserOffset + nBytes ) > UINTPTR_MAX - ( ( uint64_t )( 16 ) - 1 ) ) {
 		return false;
 	}
 	nEnd = SIR_ALIGN_UP( nUserOffset + nBytes, 16 );

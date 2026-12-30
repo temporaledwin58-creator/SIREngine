@@ -91,7 +91,7 @@ sirVulkanResult_t SIRVulkanDevice::submitBufferImageCopy( sirVulkanBuffer_t *pBu
 	before.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	before.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	before.image = pImage->hImage;
-	before.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	before.subresourceRange.aspectMask = sirVulkanImageAspectMask( pImage->eFormat );
 	before.subresourceRange.baseMipLevel = transfer.nMip;
 	before.subresourceRange.levelCount = 1;
 	before.subresourceRange.baseArrayLayer = transfer.nLayer;
@@ -118,7 +118,7 @@ sirVulkanResult_t SIRVulkanDevice::submitBufferImageCopy( sirVulkanBuffer_t *pBu
 	region.bufferOffset = transfer.nBufferOffset;
 	region.bufferRowLength = transfer.nBufferRowLength;
 	region.bufferImageHeight = transfer.nBufferImageHeight;
-	region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	region.imageSubresource.aspectMask = sirVulkanImageAspectMask( pImage->eFormat );
 	region.imageSubresource.mipLevel = transfer.nMip;
 	region.imageSubresource.baseArrayLayer = transfer.nLayer;
 	region.imageSubresource.layerCount = 1;
