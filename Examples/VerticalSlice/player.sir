@@ -1,0 +1,56 @@
+// [ES] Vertical Slice jugable escrito 100% en SIRLang: movimiento WASD/Flechas, salto, colisiones AABB y SFX OpenAL.
+// [EN] Playable Vertical Slice written 100% in SIRLang: WASD/Arrows movement, jump, AABB collisions, and OpenAL SFX.
+
+function clamp_arena(f32 v) returns f32 {
+	if (v > 7.5) {
+		return 7.5;
+	} else if (v < -7.5) {
+		return -7.5;
+	}
+	return v;
+}
+
+function check_collectibles() returns i32 {
+	i32 total = node_count();
+	i32 hits = 0;
+	for (i in total) {
+		if (i == 0) {
+			continue;
+		}
+		if (world_check_overlap(0, i)) {
+			f32 tx = 0.0 - node_get_x(i);
+			f32 tz = 0.0 - node_get_z(i);
+			bool ok = node_set_pos(i, tx, 0.75, tz);
+			bool sfx = audio_play_sfx(1);
+			if (ok or sfx) {
+				hits = hits + 1;
+			}
+		}
+	}
+	return hits;
+}
+
+function on_update(f32 dt) returns i32 {
+	f32 speed = 4.5;
+	f32 px = clamp_arena(node_get_x(0) + input_axis_x() * speed * dt);
+	f32 py = node_get_y(0);
+	f32 pz = clamp_arena(node_get_z(0) + input_axis_z() * speed * dt);
+
+	if (input_jump()) {
+		py = py + 5.0 * dt;
+		if (py > 3.25) {
+			py = 3.25;
+		}
+	} else if (py > 0.75) {
+		py = py - 4.0 * dt;
+		if (py < 0.75) {
+			py = 0.75;
+		}
+	}
+
+	bool moved = node_set_pos(0, px, py, pz);
+	if (moved) {
+		return check_collectibles();
+	}
+	return 0;
+}

@@ -1,0 +1,16 @@
+[gd_scene format=3 uid="uid://sir_vertical_slice_level"]
+
+[node name="Player" type="Node3D"]
+# sir_viewport_pos = Vector3(0.000, 0.750, 0.000)
+
+[node name="CrystalNorth" type="Node3D" parent="."]
+# sir_viewport_pos = Vector3(0.000, 0.750, -3.500)
+
+[node name="CrystalEast" type="Node3D" parent="."]
+# sir_viewport_pos = Vector3(3.500, 0.750, 0.000)
+
+[node name="CrystalWest" type="Node3D" parent="."]
+# sir_viewport_pos = Vector3(-3.500, 0.750, 1.750)
+
+[node name="CrystalSouth" type="Node3D" parent="."]
+# sir_viewport_pos = Vector3(0.000, 0.750, 3.500)
