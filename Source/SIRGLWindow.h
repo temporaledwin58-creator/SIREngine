@@ -58,6 +58,10 @@ typedef struct sirGLViewportCallbacks_s
 	sirGLSaveCallback_t pfnOnSave;
 	sirGLFrameCallback_t pfnOnFrame;
 	void *pUser;
+	// [ES] Malla 3D opcional (.obj) empaquetada a 9 floats/vertice (pos, normal, color); si es nula usa el cubo por defecto.
+	// [EN] Optional 3D mesh (.obj) packed at 9 floats/vertex (pos, normal, color); falls back to the default cube when null.
+	const float *pCustomMeshVertices;
+	uint32_t nCustomMeshVertexCount;
 } sirGLViewportCallbacks_t;
 
 // [ES] Abre el viewport OpenGL (2.1..4.6) con un cubo por defecto y el runtime integrado.

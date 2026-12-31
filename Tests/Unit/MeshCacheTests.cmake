@@ -56,3 +56,10 @@ add_executable(SIRMeshCacheIdentityTests SIRMeshCacheIdentityTests.cpp)
 target_link_libraries(SIRMeshCacheIdentityTests PRIVATE SIR::MeshCache)
 add_test(NAME mesh.cache.identity-revision COMMAND SIRMeshCacheIdentityTests)
 sir_configure_owned_target(SIRMeshCacheIdentityTests)
+
+# [ES] Test unitario del cargador Wavefront .obj acotado en memoria (Modulo 4.1A).
+# [EN] Unit test for the memory-bounded Wavefront .obj loader (Milestone 4.1A).
+add_executable(SIRObjMeshLoaderTests SIRObjMeshLoaderTests.cpp)
+target_link_libraries(SIRObjMeshLoaderTests PRIVATE SIR::MeshCache)
+add_test(NAME mesh.obj.loader COMMAND SIRObjMeshLoaderTests)
+sir_configure_owned_target(SIRObjMeshLoaderTests)

@@ -21,7 +21,8 @@ target_link_libraries(SIREngine PRIVATE
     SIR::World
     SIR::Streaming
     SIR::UI
-    SIR::EditorAuthoring)
+    SIR::EditorAuthoring
+    SIR::MeshCache)
 if(UNIX AND NOT APPLE)
     find_package(OpenGL QUIET)
     find_package(X11 QUIET)

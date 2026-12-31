@@ -1,7 +1,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/../../Build/CMake/SIRBuildTreeGuard.cmake")
-# Independent CPU-only shared-geometry ownership foundation.
-# No GRDG, Jolt, Terrain3D, or graphics-driver link dependency.
-add_library(SIRMeshCache STATIC SIRMeshCache.cpp)
+# [ES] Geometria compartida CPU-only y cargador Wavefront .obj acotado en memoria.
+# [EN] Independent CPU-only shared-geometry foundation and memory-bounded Wavefront .obj loader.
+add_library(SIRMeshCache STATIC SIRMeshCache.cpp SIRObjMeshLoader.cpp)
 add_library(SIR::MeshCache ALIAS SIRMeshCache)
 target_include_directories(SIRMeshCache PUBLIC
     "${PROJECT_SOURCE_DIR}/Source"

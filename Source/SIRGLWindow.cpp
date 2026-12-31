@@ -560,6 +560,11 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			gl.glVertexAttribPointer( 2, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ), ( const void * )( 6 * sizeof( float ) ) );
 		}
 	};
+	const bool bHasCustomMesh = pCallbacks != nullptr && pCallbacks->pCustomMeshVertices != nullptr &&
+	                            pCallbacks->nCustomMeshVertexCount >= 3;
+	const float *pNodeMeshVerts = bHasCustomMesh ? pCallbacks->pCustomMeshVertices : s_szCubeVertices;
+	const uint32_t nNodeMeshVertCount = bHasCustomMesh ? pCallbacks->nCustomMeshVertexCount : 36u;
+	const size_t nNodeMeshBytes = ( size_t )nNodeMeshVertCount * 9u * sizeof( float );
 	if ( bHasPipeline ) {
 		hProgram = sirCreateLitProgram( gl, bUseGLSL330 );
 		if ( hProgram == 0 && bUseGLSL330 ) {
@@ -593,7 +598,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 					gl.glBindBuffer( SIR_GL_ARRAY_BUFFER, 0 );
 				}
 			};
-			setupMeshVAO( &hCubeVAO, &hCubeVBO, s_szCubeVertices, sizeof( s_szCubeVertices ), SIR_GL_STATIC_DRAW );
+			setupMeshVAO( &hCubeVAO, &hCubeVBO, pNodeMeshVerts, nNodeMeshBytes, SIR_GL_STATIC_DRAW );
 			setupMeshVAO( &hGridVAO, &hGridVBO, szGridVertices, sizeof( szGridVertices ), SIR_GL_STATIC_DRAW );
 			setupMeshVAO( &hLinkVAO, &hLinkVBO, nullptr, 68 * 2 * 9 * sizeof( float ), SIR_GL_DYNAMIC_DRAW );
 		}
@@ -844,7 +849,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				} else {
 					gl.glUniform3f( iUniformTint, node.fColor[0], node.fColor[1], node.fColor[2] );
 				}
-				glDrawArrays( GL_TRIANGLES, 0, 36 );
+				glDrawArrays( GL_TRIANGLES, 0, ( GLsizei )nNodeMeshVertCount );
 			}
 			if ( bUseVAO ) {
 				gl.glBindVertexArray( 0 );
