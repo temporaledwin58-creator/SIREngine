@@ -1,5 +1,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/../../Build/CMake/SIRBuildTreeGuard.cmake")
-add_library(SIRAudio STATIC SIRAudioSystem.cpp SIRAudioResources.cpp OpenAL/SIROpenALBackend.cpp)
+# [ES] Sistema de audio multi-productor, decodificador PCM WAV y backend OpenAL.
+# [EN] Multi-producer audio system, allocation-free PCM WAV decoder, and OpenAL backend.
+add_library(SIRAudio STATIC SIRAudioSystem.cpp SIRAudioResources.cpp SIRWavDecoder.cpp OpenAL/SIROpenALBackend.cpp)
 add_library(SIR::Audio ALIAS SIRAudio)
 target_include_directories(SIRAudio PUBLIC "${PROJECT_SOURCE_DIR}/Source" "${PROJECT_SOURCE_DIR}/Build/CMake")
 target_compile_features(SIRAudio PUBLIC cxx_std_17)

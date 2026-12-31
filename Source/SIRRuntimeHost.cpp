@@ -106,6 +106,15 @@ sirSystemResult_t SIRRuntimeAudioSystem::initialize( void ) noexcept
 	if ( m_Audio.initialize( config, &m_Allocator, ops, &m_OpenAL, nullptr ) != SIR_AUDIO_OK ) {
 		return SIR_SYSTEM_ERROR;
 	}
+	// [ES] Precarga un efecto SFX sintetizado por defecto (ID 1) en stack sin asignar heap.
+	// [EN] Preloads a default synthesized SFX beep (ID 1) on the stack with zero heap allocation.
+	uint8_t szBeepWav[44 + 4410 * 2] = {};
+	size_t nWavBytes = 0;
+	sirWavPcmView_t pcm = {};
+	if ( sirAudioSynthesizeBeepWav( szBeepWav, sizeof( szBeepWav ), 22050u, 880.0f, 100u, &nWavBytes ) &&
+	     sirAudioDecodeWavMemory( szBeepWav, nWavBytes, &pcm ) == SIR_WAV_OK ) {
+		( void )m_OpenAL.loadPcmBuffer( 1u, pcm );
+	}
 	m_bInitialized = true;
 	return SIR_SYSTEM_OK;
 }

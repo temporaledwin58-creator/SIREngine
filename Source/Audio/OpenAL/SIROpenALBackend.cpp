@@ -32,9 +32,9 @@ static bool sirOpenALSameHandle( sirAudioPlayingHandle_t a, sirAudioPlayingHandl
 }
 
 SIROpenALBackend::SIROpenALBackend( void ) noexcept
-    : m_pDevice( nullptr ), m_pContext( nullptr ), m_szVoices{}, m_szCompletions{}, m_Listener{}, m_nMaxVoices( 0 ), m_nActiveVoices( 0 ),
-      m_nCompletionHead( 0 ), m_nCompletionTail( 0 ), m_nCompletionCount( 0 ), m_fMasterVolume( 1.0f ), m_bMasterMuted( false ),
-      m_bInitialized( false )
+    : m_pDevice( nullptr ), m_pContext( nullptr ), m_szVoices{}, m_szCompletions{}, m_szBuffers{}, m_Listener{}, m_nMaxVoices( 0 ),
+      m_nActiveVoices( 0 ), m_nLoadedBuffers( 0 ), m_nCompletionHead( 0 ), m_nCompletionTail( 0 ), m_nCompletionCount( 0 ),
+      m_fMasterVolume( 1.0f ), m_bMasterMuted( false ), m_bInitialized( false )
 {
 }
 
@@ -67,11 +67,13 @@ sirAudioResult_t SIROpenALBackend::initialize( const sirAudioBackendConfig_t *pC
 	}
 	memset( m_szVoices, 0, sizeof( m_szVoices ) );
 	memset( m_szCompletions, 0, sizeof( m_szCompletions ) );
+	memset( m_szBuffers, 0, sizeof( m_szBuffers ) );
 	m_Listener = {};
 	m_Listener.fForward[2] = -1.0f;
 	m_Listener.fUp[1] = 1.0f;
 	m_nMaxVoices = pConfig->nMaxVoices < SIR_OPENAL_MAX_VOICES ? pConfig->nMaxVoices : SIR_OPENAL_MAX_VOICES;
 	m_nActiveVoices = 0;
+	m_nLoadedBuffers = 0;
 	m_nCompletionHead = 0;
 	m_nCompletionTail = 0;
 	m_nCompletionCount = 0;
@@ -111,6 +113,12 @@ void SIROpenALBackend::shutdown( void ) noexcept
 	}
 #if defined( SIR_AUDIO_OPENAL_NATIVE )
 	if ( m_pContext != nullptr ) {
+		for ( uint32_t i = 0; i < SIR_OPENAL_MAX_BUFFERS; ++i ) {
+			if ( m_szBuffers[i].bLoaded && m_szBuffers[i].nNativeBuffer != 0 ) {
+				const ALuint nBuf = ( ALuint )m_szBuffers[i].nNativeBuffer;
+				alDeleteBuffers( 1, &nBuf );
+			}
+		}
 		alcMakeContextCurrent( nullptr );
 		alcDestroyContext( ( ALCcontext * )m_pContext );
 		m_pContext = nullptr;
@@ -120,6 +128,8 @@ void SIROpenALBackend::shutdown( void ) noexcept
 		m_pDevice = nullptr;
 	}
 #endif
+	memset( m_szBuffers, 0, sizeof( m_szBuffers ) );
+	m_nLoadedBuffers = 0;
 	m_nActiveVoices = 0;
 	m_nCompletionHead = 0;
 	m_nCompletionTail = 0;
@@ -216,6 +226,14 @@ sirAudioResult_t SIROpenALBackend::submit( const sirAudioCommand_t *pCommands, u
 			pVoice->nEventId = cmd.nEventId;
 #if defined( SIR_AUDIO_OPENAL_NATIVE )
 			if ( m_pContext != nullptr && pVoice->nNativeSource != 0 ) {
+				// [ES] Enlaza el buffer PCM cargado para este evento si existe.
+				// [EN] Attaches the loaded PCM buffer for this event when available.
+				for ( uint32_t iBuf = 0; iBuf < SIR_OPENAL_MAX_BUFFERS; ++iBuf ) {
+					if ( m_szBuffers[iBuf].bLoaded && m_szBuffers[iBuf].nEventId == cmd.nEventId && m_szBuffers[iBuf].nNativeBuffer != 0 ) {
+						alSourcei( ( ALuint )pVoice->nNativeSource, AL_BUFFER, ( ALint )m_szBuffers[iBuf].nNativeBuffer );
+						break;
+					}
+				}
 				alSourcef( ( ALuint )pVoice->nNativeSource, AL_GAIN, pVoice->fVolume );
 				alSourcef( ( ALuint )pVoice->nNativeSource, AL_PITCH, pVoice->fPitch );
 				alSourcePlay( ( ALuint )pVoice->nNativeSource );
@@ -388,6 +406,67 @@ bool SIROpenALBackend::isNativeDeviceOpen( void ) const noexcept
 uint32_t SIROpenALBackend::getActiveVoiceCount( void ) const noexcept
 {
 	return m_nActiveVoices;
+}
+
+uint32_t SIROpenALBackend::getLoadedBufferCount( void ) const noexcept
+{
+	return m_nLoadedBuffers;
+}
+
+// [ES] Registra o reemplaza un buffer PCM decodificado para nEventId (sin asignacion en heap propio).
+// [EN] Registers or replaces a decoded PCM buffer for nEventId (zero engine heap allocation).
+bool SIROpenALBackend::loadPcmBuffer( uint64_t nEventId, const sirWavPcmView_t& pcm ) noexcept
+{
+	if ( !m_bInitialized || nEventId == 0 || pcm.pSamples == nullptr || pcm.nDataBytes == 0 || pcm.nSampleRate == 0 ) {
+		return false;
+	}
+	uint32_t iSlot = SIR_OPENAL_MAX_BUFFERS;
+	for ( uint32_t i = 0; i < SIR_OPENAL_MAX_BUFFERS; ++i ) {
+		if ( m_szBuffers[i].bLoaded && m_szBuffers[i].nEventId == nEventId ) {
+			iSlot = i;
+			break;
+		}
+		if ( !m_szBuffers[i].bLoaded && iSlot == SIR_OPENAL_MAX_BUFFERS ) {
+			iSlot = i;
+		}
+	}
+	if ( iSlot == SIR_OPENAL_MAX_BUFFERS ) {
+		return false;
+	}
+	const bool bNewSlot = !m_szBuffers[iSlot].bLoaded;
+#if defined( SIR_AUDIO_OPENAL_NATIVE )
+	if ( m_pContext != nullptr ) {
+		ALenum eFormat = 0;
+		if ( pcm.nChannels == 1 && pcm.nBitsPerSample == 8 ) {
+			eFormat = AL_FORMAT_MONO8;
+		} else if ( pcm.nChannels == 1 && pcm.nBitsPerSample == 16 ) {
+			eFormat = AL_FORMAT_MONO16;
+		} else if ( pcm.nChannels == 2 && pcm.nBitsPerSample == 8 ) {
+			eFormat = AL_FORMAT_STEREO8;
+		} else if ( pcm.nChannels == 2 && pcm.nBitsPerSample == 16 ) {
+			eFormat = AL_FORMAT_STEREO16;
+		} else {
+			return false;
+		}
+		if ( m_szBuffers[iSlot].nNativeBuffer == 0 ) {
+			ALuint nBuf = 0;
+			alGenBuffers( 1, &nBuf );
+			m_szBuffers[iSlot].nNativeBuffer = ( uint32_t )nBuf;
+		}
+		if ( m_szBuffers[iSlot].nNativeBuffer != 0 ) {
+			alBufferData( ( ALuint )m_szBuffers[iSlot].nNativeBuffer, eFormat, pcm.pSamples, ( ALsizei )pcm.nDataBytes,
+			              ( ALsizei )pcm.nSampleRate );
+		}
+	}
+#endif
+	m_szBuffers[iSlot].nEventId = nEventId;
+	m_szBuffers[iSlot].nDataBytes = pcm.nDataBytes;
+	m_szBuffers[iSlot].nSampleRate = pcm.nSampleRate;
+	m_szBuffers[iSlot].bLoaded = true;
+	if ( bNewSlot ) {
+		++m_nLoadedBuffers;
+	}
+	return true;
 }
 
 float SIROpenALBackend::getMasterVolume( void ) const noexcept

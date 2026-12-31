@@ -160,6 +160,7 @@ typedef struct sirViewportScriptState_s
 	uint64_t nFnAnimScale;
 	uint64_t nFnOnUpdate;
 	sirLangValueKind_t eOnUpdateReturn;
+	SIRRuntimeHost *pRuntime;
 } sirViewportScriptState_t;
 
 typedef struct sirViewportNativeFrameCtx_s
@@ -167,6 +168,7 @@ typedef struct sirViewportNativeFrameCtx_s
 	sirGLInputState_t input;
 	sirGLSceneNodeVisual_t *pNodes;
 	uint32_t nNodeCount;
+	SIRRuntimeHost *pRuntime;
 } sirViewportNativeFrameCtx_t;
 
 static constexpr uint64_t SIR_NATIVE_FN_INPUT_AXIS_X = 1001;
@@ -178,6 +180,7 @@ static constexpr uint64_t SIR_NATIVE_FN_NODE_GET_Z = 1006;
 static constexpr uint64_t SIR_NATIVE_FN_NODE_SET_POS = 1007;
 static constexpr uint64_t SIR_NATIVE_FN_NODE_COUNT = 1008;
 static constexpr uint64_t SIR_NATIVE_FN_WORLD_OVERLAP = 1009;
+static constexpr uint64_t SIR_NATIVE_FN_AUDIO_PLAY_SFX = 1010;
 
 static uint64_t sirPackF32Bits( float fVal ) noexcept
 {
@@ -264,6 +267,23 @@ static sirLangVMError_t sirViewportInvokeNative( const sirLangVMCall_t& call, si
 		*pOut = { bOverlaps ? 1U : 0U, SIR_LANG_VALUE_BOOL };
 		return SIR_LANG_VM_OK;
 	}
+	// [ES] Dispara un efecto de sonido por ID a traves de SIRAudioSystem -> SIROpenALBackend.
+	// [EN] Triggers a sound effect by event ID through SIRAudioSystem -> SIROpenALBackend.
+	case SIR_NATIVE_FN_AUDIO_PLAY_SFX: {
+		if ( call.nArgumentCount != 1 ) {
+			return SIR_LANG_VM_INVALID_CALL;
+		}
+		const int32_t nSfxId = ( int32_t )call.pArguments[0].nBits;
+		bool bPlayed = false;
+		if ( nSfxId > 0 && pCtx->pRuntime != nullptr ) {
+			sirAudioPlayingHandle_t hPlaying = {};
+			const sirAudioEmitterHandle_t hNone = { 0, 0, 0 };
+			const sirAudioResult_t ePlay = pCtx->pRuntime->getAudio().getAudio().playEvent( ( uint64_t )nSfxId, hNone, hPlaying );
+			bPlayed = ePlay == SIR_AUDIO_OK || ePlay == SIR_AUDIO_PENDING;
+		}
+		*pOut = { bPlayed ? 1U : 0U, SIR_LANG_VALUE_BOOL };
+		return SIR_LANG_VM_OK;
+	}
 	default:
 		return SIR_LANG_VM_INVALID_CAPABILITY;
 	}
@@ -310,7 +330,7 @@ static void sirViewportScriptFrame( double dElapsedSeconds, float fDeltaSeconds,
 	if ( pState == nullptr || pNodes == nullptr || nNodeCount == 0 ) {
 		return;
 	}
-	sirViewportNativeFrameCtx_t nativeCtx = { input, pNodes, nNodeCount };
+	sirViewportNativeFrameCtx_t nativeCtx = { input, pNodes, nNodeCount, pState->pRuntime };
 	const sirLangCIRProgram_t& prog = pState->workspace.cir.program;
 	if ( pState->nFnOnUpdate != 0 ) {
 		const sirLangVMValue_t arg = { sirPackF32Bits( fDeltaSeconds ), SIR_LANG_VALUE_F32 };
@@ -368,7 +388,8 @@ static bool sirViewportLoadScript( const char *pszScriptPath, sirViewportScriptS
 	    { "node_get_z", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
 	    { "node_set_pos", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
 	    { "node_count", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
-	    { "world_check_overlap", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION } };
+	    { "world_check_overlap", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
+	    { "audio_play_sfx", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION } };
 	static constexpr sirLangValueKind_t s_szNodeGetParams[] = { SIR_LANG_VALUE_I32 };
 	static constexpr const char *s_szNodeGetNames[] = { "idx" };
 	static constexpr sirLangValueKind_t s_szNodeSetParams[] = { SIR_LANG_VALUE_I32, SIR_LANG_VALUE_F32, SIR_LANG_VALUE_F32,
@@ -376,6 +397,8 @@ static bool sirViewportLoadScript( const char *pszScriptPath, sirViewportScriptS
 	static constexpr const char *s_szNodeSetNames[] = { "idx", "x", "y", "z" };
 	static constexpr sirLangValueKind_t s_szOverlapParams[] = { SIR_LANG_VALUE_I32, SIR_LANG_VALUE_I32 };
 	static constexpr const char *s_szOverlapNames[] = { "a", "b" };
+	static constexpr sirLangValueKind_t s_szSfxParams[] = { SIR_LANG_VALUE_I32 };
+	static constexpr const char *s_szSfxNames[] = { "id" };
 	static constexpr sirLangExternalSignature_t s_szExternalSigs[] = {
 	    { "input_axis_x", nullptr, nullptr, 0, SIR_LANG_VALUE_F32, SIR_NATIVE_FN_INPUT_AXIS_X, 2001 },
 	    { "input_axis_z", nullptr, nullptr, 0, SIR_LANG_VALUE_F32, SIR_NATIVE_FN_INPUT_AXIS_Z, 2002 },
@@ -385,7 +408,8 @@ static bool sirViewportLoadScript( const char *pszScriptPath, sirViewportScriptS
 	    { "node_get_z", s_szNodeGetParams, s_szNodeGetNames, 1, SIR_LANG_VALUE_F32, SIR_NATIVE_FN_NODE_GET_Z, 2006 },
 	    { "node_set_pos", s_szNodeSetParams, s_szNodeSetNames, 4, SIR_LANG_VALUE_BOOL, SIR_NATIVE_FN_NODE_SET_POS, 2007 },
 	    { "node_count", nullptr, nullptr, 0, SIR_LANG_VALUE_I32, SIR_NATIVE_FN_NODE_COUNT, 2008 },
-	    { "world_check_overlap", s_szOverlapParams, s_szOverlapNames, 2, SIR_LANG_VALUE_BOOL, SIR_NATIVE_FN_WORLD_OVERLAP, 2009 } };
+	    { "world_check_overlap", s_szOverlapParams, s_szOverlapNames, 2, SIR_LANG_VALUE_BOOL, SIR_NATIVE_FN_WORLD_OVERLAP, 2009 },
+	    { "audio_play_sfx", s_szSfxParams, s_szSfxNames, 1, SIR_LANG_VALUE_BOOL, SIR_NATIVE_FN_AUDIO_PLAY_SFX, 2010 } };
 
 	// [ES] Pre-carga los tipos de parametros de las capacidades nativas al inicio de szParamTypes.
 	// [EN] Pre-populates parameter types for native capabilities at the start of szParamTypes.
@@ -405,6 +429,7 @@ static bool sirViewportLoadScript( const char *pszScriptPath, sirViewportScriptS
 	pState->szCapabilities[6] = { SIR_NATIVE_FN_NODE_SET_POS, 2007, 1, 0, SIR_LANG_EFFECT_STATE_WRITE, 1, 4, SIR_LANG_VALUE_BOOL };
 	pState->szCapabilities[7] = { SIR_NATIVE_FN_NODE_COUNT, 2008, 1, 0, 0, 0, 0, SIR_LANG_VALUE_I32 };
 	pState->szCapabilities[8] = { SIR_NATIVE_FN_WORLD_OVERLAP, 2009, 1, 0, 0, 5, 2, SIR_LANG_VALUE_BOOL };
+	pState->szCapabilities[9] = { SIR_NATIVE_FN_AUDIO_PLAY_SFX, 2010, 1, 0, SIR_LANG_EFFECT_EMIT, 0, 1, SIR_LANG_VALUE_BOOL };
 
 	sirLangCompileWorkspace_t& ws = pState->workspace;
 	ws.syntax.pTokens = pState->szTokens;
@@ -444,7 +469,7 @@ static bool sirViewportLoadScript( const char *pszScriptPath, sirViewportScriptS
 	ws.cir.pCallArguments = pState->szCallArgs;
 	ws.cir.nCallArgumentCapacity = 1024;
 	ws.cir.pCapabilities = pState->szCapabilities;
-	ws.cir.nCapabilityCount = 9;
+	ws.cir.nCapabilityCount = 10;
 	ws.cir.nModuleId = 1;
 	ws.cir.nLayoutDigest = 1;
 	ws.cir.nBindingDigest = 1;
@@ -618,6 +643,7 @@ static int sirRunSceneFile( const char *pszScenePath, const char *pszScriptPath 
 			free( pScript );
 			return 2;
 		}
+		pScript->pRuntime = &runtime;
 		const sirGLViewportCallbacks_t callbacks = { nullptr, sirViewportScriptFrame, pScript };
 		const int nResult = sirRunOpenGLSceneWindow( application, runtime, szTitle, szVisuals, nVisualCount, &callbacks );
 		free( pScript );

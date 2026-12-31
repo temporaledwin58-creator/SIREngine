@@ -25,9 +25,22 @@ of merchantability, fitness for a particular purpose and noninfringement.
 // clang-format on
 
 #include <Audio/SIRAudioBackend.h>
+#include <Audio/SIRWavDecoder.h>
 
 constexpr uint32_t SIR_OPENAL_MAX_VOICES = 128;
 constexpr uint32_t SIR_OPENAL_MAX_COMPLETIONS = 256;
+constexpr uint32_t SIR_OPENAL_MAX_BUFFERS = 32;
+
+// [ES] Slot de buffer PCM cargado y asociado a un nEventId para reproduccion en OpenAL.
+// [EN] Loaded PCM buffer slot bound to an nEventId for OpenAL playback.
+typedef struct sirOpenALBufferSlot_s
+{
+	uint64_t nEventId;
+	uint32_t nNativeBuffer;
+	uint32_t nDataBytes;
+	uint32_t nSampleRate;
+	bool bLoaded;
+} sirOpenALBufferSlot_t;
 
 typedef struct sirOpenALVoice_s
 {
@@ -67,7 +80,12 @@ public:
 	bool isInitialized( void ) const noexcept;
 	bool isNativeDeviceOpen( void ) const noexcept;
 	uint32_t getActiveVoiceCount( void ) const noexcept;
+	uint32_t getLoadedBufferCount( void ) const noexcept;
 	float getMasterVolume( void ) const noexcept;
+
+	// [ES] Registra un buffer PCM decodificado (WAV) para el evento nEventId (sube a OpenAL si es nativo).
+	// [EN] Registers a decoded PCM buffer (WAV) for nEventId (uploads to OpenAL when native).
+	bool loadPcmBuffer( uint64_t nEventId, const sirWavPcmView_t& pcm ) noexcept;
 
 private:
 	static sirAudioResult_t apiInitialize( void *pContext, const sirAudioBackendConfig_t *pConfig ) noexcept;
@@ -90,9 +108,11 @@ private:
 	void *m_pContext;
 	sirOpenALVoice_t m_szVoices[SIR_OPENAL_MAX_VOICES];
 	sirAudioCompletion_t m_szCompletions[SIR_OPENAL_MAX_COMPLETIONS];
+	sirOpenALBufferSlot_t m_szBuffers[SIR_OPENAL_MAX_BUFFERS];
 	sirAudioAttributes_t m_Listener;
 	uint32_t m_nMaxVoices;
 	uint32_t m_nActiveVoices;
+	uint32_t m_nLoadedBuffers;
 	uint32_t m_nCompletionHead;
 	uint32_t m_nCompletionTail;
 	uint32_t m_nCompletionCount;

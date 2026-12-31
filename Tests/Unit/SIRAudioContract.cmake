@@ -49,3 +49,10 @@ add_executable(SIRFMODSnapshotBackendTests SIRFMODSnapshotBackendTests.cpp)
 target_link_libraries(SIRFMODSnapshotBackendTests PRIVATE SIR::FMODContext)
 add_test(NAME audio.fmod.snapshot-lifecycle COMMAND SIRFMODSnapshotBackendTests)
 sir_configure_owned_target(SIRFMODSnapshotBackendTests)
+
+# [ES] Test unitario del decodificador PCM WAV y buffers OpenAL (Modulo 4.3B).
+# [EN] Unit test for the PCM WAV decoder and OpenAL buffers (Milestone 4.3B).
+add_executable(SIRAudioWavOpenALTests SIRAudioWavOpenALTests.cpp)
+target_link_libraries(SIRAudioWavOpenALTests PRIVATE SIR::Audio)
+add_test(NAME audio.openal.wav-decoder COMMAND SIRAudioWavOpenALTests)
+sir_configure_owned_target(SIRAudioWavOpenALTests)
