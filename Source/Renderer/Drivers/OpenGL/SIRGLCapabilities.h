@@ -26,7 +26,12 @@ of merchantability, fitness for a particular purpose and noninfringement.
 
 #include <Renderer/Drivers/OpenGL/SIRGLContext.h>
 
+// [ES] Valida el contrato estricto OpenGL 4.6 Core Profile.
+// [EN] Validates the strict OpenGL 4.6 Core Profile contract.
 sirGraphicsResult_t sirGLValidateCore46( const sirGLProbe_t *pProbe ) noexcept;
+
+// [ES] Valida el piso minimo programable OpenGL 2.1+ (GLSL 120..460) y construye sus capacidades ABI.
+// [EN] Validates the minimum programmable OpenGL 2.1+ floor (GLSL 120..460) and builds its ABI capabilities.
 sirGraphicsResult_t sirGLValidateProgrammable21( const sirGLProbe_t *pProbe ) noexcept;
 uint32_t sirGLShaderProfileForVersion( uint32_t nMajor, uint32_t nMinor ) noexcept;
 sirGraphicsResult_t sirGLBuildAdapter( const sirGLProbe_t *pProbe, sirGraphicsABIAdapter_t *pAdapter ) noexcept;
