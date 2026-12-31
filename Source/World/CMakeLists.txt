@@ -6,8 +6,9 @@ target_compile_features(SIRWorldHLOD PUBLIC cxx_std_17)
 target_link_libraries(SIRWorldHLOD PUBLIC SIR::Resources)
 sir_configure_owned_target(SIRWorldHLOD)
 
-# Spatial demand generation, independent of resource payload ownership.
-add_library(SIRWorld STATIC Partition/SIRWorldPartition.cpp)
+# [ES] Particion espacial y colisiones AABB/esfera 3D sin asignacion dinamica.
+# [EN] Spatial demand generation and allocation-free 3D AABB/sphere collision queries.
+add_library(SIRWorld STATIC Partition/SIRWorldPartition.cpp Collision/SIRWorldCollision.cpp)
 add_library(SIR::World ALIAS SIRWorld)
 target_include_directories(SIRWorld PUBLIC
     "${PROJECT_SOURCE_DIR}/Source"

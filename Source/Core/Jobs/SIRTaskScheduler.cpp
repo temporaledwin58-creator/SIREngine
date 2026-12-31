@@ -45,8 +45,10 @@ typedef struct sirTaskSlot_s
 	SIRAtomic<uint8_t> nDequeClaimed;
 } sirTaskSlot_t;
 
-// Cache-line-separated Chase-Lev lock-free work-stealing deque.
-// Owner worker calls pushBottom()/popBottom(); thieves call stealTop().
+// [ES] Cola doble (deque) Chase-Lev lock-free separada por linea de cache (64 B) con entradas empaquetadas (generacion|slot) a prueba de ABA.
+//      El worker propietario llama pushBottom()/popBottom(); los demas workers roban tareas con stealTop().
+// [EN] Cache-line-separated (64 B) Chase-Lev lock-free work-stealing deque with ABA-safe packed (generation|slot) entries.
+//      Owner worker calls pushBottom()/popBottom(); thieves steal work via stealTop().
 typedef struct sirTaskLockFreeDeque_s
 {
 	alignas( 64 ) SIRAtomic<int64_t> nTop;

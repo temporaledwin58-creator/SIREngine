@@ -17,6 +17,8 @@ of merchantability, fitness for a particular purpose and noninfringement.
 #include <stdio.h>
 #include <stdlib.h>
 
+// [ES] Inicializa el dominio de memoria y el planificador de tareas con hasta 4 workers locales.
+// [EN] Initializes the memory domain and task scheduler with up to 4 local worker threads.
 sirSystemResult_t SIRRuntimeJobsSystem::initialize( void ) noexcept
 {
 	if ( m_bInitialized ) {
@@ -40,6 +42,8 @@ sirSystemResult_t SIRRuntimeJobsSystem::initialize( void ) noexcept
 	return SIR_SYSTEM_OK;
 }
 
+// [ES] Bombea hasta 64 tareas destinadas al hilo principal en cada tick.
+// [EN] Pumps up to 64 main-thread tasks on each engine tick.
 void SIRRuntimeJobsSystem::update( float fDeltaSeconds ) noexcept
 {
 	( void )fDeltaSeconds;
@@ -77,6 +81,8 @@ void SIRRuntimeAudioSystem::audioFree( void *pUserData, void *pMemory, size_t nB
 	free( pMemory );
 }
 
+// [ES] Inicializa el sistema de audio usando SIROpenALBackend y el asignador del dominio de audio.
+// [EN] Initializes the audio system using SIROpenALBackend and the audio-domain allocator.
 sirSystemResult_t SIRRuntimeAudioSystem::initialize( void ) noexcept
 {
 	if ( m_bInitialized ) {

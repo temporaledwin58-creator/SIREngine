@@ -995,6 +995,11 @@ static void sirLangLowerStatement( sirLangLowerState_t *pState, uint32_t iNode )
 		if ( nSavedBytes != 0 ) {
 			memcpy( pElse, pState->szCurrentValues, nSavedBytes );
 		}
+		if ( !bThenReturns && !bElseReturns && pState->pOutput->program.nInstructionCount > 0 &&
+		     pState->pOutput->pInstructions[pState->pOutput->program.nInstructionCount - 1].eOpcode == SIR_LANG_OP_PHI ) {
+			const uint32_t iNext = pState->pOutput->program.nInstructionCount + 1;
+			( void )sirLangEmit( pState, { SIR_LANG_OP_JUMP, SIR_LANG_VALUE_VOID, 0, UINT32_MAX, 0, 0, iNext, 0, iNode } );
+		}
 		if ( iExit != SIR_LANG_INVALID_INDEX ) {
 			pState->pOutput->pInstructions[iExit].nAuxiliary = pState->pOutput->program.nInstructionCount;
 		}
@@ -1162,6 +1167,14 @@ static void sirLangLowerStatement( sirLangLowerState_t *pState, uint32_t iNode )
 					return true;
 				}
 			}
+			if ( bHasBaseFallthrough && pState->pOutput->program.nInstructionCount > 0 &&
+			     pState->pOutput->pInstructions[pState->pOutput->program.nInstructionCount - 1].eOpcode == SIR_LANG_OP_PHI ) {
+				const uint32_t iNext = pState->pOutput->program.nInstructionCount + 1;
+				if ( sirLangEmit( pState, { SIR_LANG_OP_JUMP, SIR_LANG_VALUE_VOID, 0, UINT32_MAX, 0, 0, iNext, 0, iNode } ) ==
+				     SIR_LANG_INVALID_INDEX ) {
+					return false;
+				}
+			}
 			for ( uint32_t e = iStartEdge; e < nEdges; ++e ) {
 				const uint32_t iJoin = pState->pOutput->program.nInstructionCount;
 				if ( e == iStartEdge && iBaseJump != SIR_LANG_INVALID_INDEX ) {
@@ -1304,6 +1317,19 @@ sirLangLowerError_t SIRLangBuildCIR( const sirLangSyntaxTree_t *pTree, const sir
 	pOutput->program.nBindingDigest = pOutput->nBindingDigest;
 	pOutput->program.nRevision = SIR_LANG_VM_VERSION;
 	pOutput->program.nFunctionCount = pSignatures->nFunctionCount;
+	uint32_t nReservedParamTypes = 0;
+	for ( uint32_t iCap = 0; iCap < pOutput->nCapabilityCount; ++iCap ) {
+		const sirLangCIRCapability_t& cap = pOutput->pCapabilities[iCap];
+		if ( cap.iFirstParameterType > pOutput->nParameterTypeCapacity ||
+		     cap.nParameterCount > pOutput->nParameterTypeCapacity - cap.iFirstParameterType ) {
+			return SIR_LANG_LOWER_CAPACITY;
+		}
+		const uint32_t nEnd = cap.iFirstParameterType + cap.nParameterCount;
+		if ( nEnd > nReservedParamTypes ) {
+			nReservedParamTypes = nEnd;
+		}
+	}
+	pOutput->program.nParameterTypeCount = nReservedParamTypes;
 	sirLangLowerState_t state = {};
 	state.pTree = pTree;
 	state.pSignatures = pSignatures;

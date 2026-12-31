@@ -114,6 +114,8 @@ template <typename TProc> static bool sirLoadGLProc( const char *pszName, TProc 
 	return *pOut != nullptr;
 }
 
+// [ES] Carga dinamicamente los punteros de funciones OpenGL 2.1+ (shaders + VBOs); los VAOs de OpenGL 3.0+ son opcionales.
+// [EN] Dynamically loads OpenGL 2.1+ function pointers (shaders + VBOs); OpenGL 3.0+ VAOs are optional.
 static bool sirLoadPipelineProcs( sirGLPipelineProcs_t *pProcs ) noexcept
 {
 	*pProcs = {};
@@ -169,6 +171,8 @@ static GLuint sirCompileShader( const sirGLPipelineProcs_t& gl, GLenum eType, co
 	return hShader;
 }
 
+// [ES] Compila y enlaza el programa GLSL 330 core (OpenGL 3.3+) o el fallback GLSL 120 (piso programable OpenGL 2.1).
+// [EN] Compiles and links the GLSL 330 core program (OpenGL 3.3+) or the GLSL 120 fallback (OpenGL 2.1 programmable floor).
 static GLuint sirCreateLitProgram( const sirGLPipelineProcs_t& gl, bool bUseGLSL330 ) noexcept
 {
 	static const char *s_pszVert330 =
@@ -356,6 +360,8 @@ static double sirMonotonicSeconds( void ) noexcept
 	return ( double )ts.tv_sec + ( double )ts.tv_nsec * 1e-9;
 }
 
+// [ES] Crea el mejor contexto GLX disponible con escalera de fallback 4.6 -> 4.5 -> 4.3 -> 3.3 Core -> contexto legacy 2.1.
+// [EN] Creates the best available GLX context using a fallback ladder: 4.6 -> 4.5 -> 4.3 -> 3.3 Core -> legacy 2.1 context.
 static GLXContext sirCreateBestGLContext( Display *pDisplay, GLXFBConfig chosenConfig, bool bForceGL21 ) noexcept
 {
 	pfnGlXCreateContextAttribsARB_t pfnCreateAttribs =
@@ -421,7 +427,8 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	Colormap hColormap = XCreateColormap( pDisplay, hRoot, pVisual->visual, AllocNone );
 	XSetWindowAttributes swa = {};
 	swa.colormap = hColormap;
-	swa.event_mask = ExposureMask | KeyPressMask | StructureNotifyMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask;
+	swa.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | StructureNotifyMask | ButtonPressMask | ButtonReleaseMask |
+	                 PointerMotionMask;
 
 	uint32_t nWidth = 1280;
 	uint32_t nHeight = 720;
@@ -606,6 +613,12 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	float fSpin = 0.0f;
 	float fSaveFlashTimer = 0.0f;
 	bool bSaveFlashOk = true;
+	bool bKeyLeft = false;
+	bool bKeyRight = false;
+	bool bKeyUp = false;
+	bool bKeyDown = false;
+	bool bKeyJump = false;
+	const bool bHasScriptFrame = pCallbacks != nullptr && pCallbacks->pfnOnFrame != nullptr;
 
 	bool bRunning = true;
 	const double dStart = sirMonotonicSeconds();
@@ -647,9 +660,33 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				} else if ( fCamPitch < -1.40f ) {
 					fCamPitch = -1.40f;
 				}
+			} else if ( event.type == KeyRelease ) {
+				const KeySym key = XLookupKeysym( &event.xkey, 0 );
+				if ( key == XK_Left || key == XK_a || key == XK_A ) {
+					bKeyLeft = false;
+				} else if ( key == XK_Right || key == XK_d || key == XK_D ) {
+					bKeyRight = false;
+				} else if ( key == XK_Up || key == XK_w || key == XK_W ) {
+					bKeyUp = false;
+				} else if ( key == XK_Down || key == XK_s || key == XK_S ) {
+					bKeyDown = false;
+				} else if ( key == XK_space ) {
+					bKeyJump = false;
+				}
 			} else if ( event.type == KeyPress ) {
 				const KeySym key = XLookupKeysym( &event.xkey, 0 );
 				const bool bCtrl = ( event.xkey.state & ControlMask ) != 0;
+				if ( key == XK_Left || key == XK_a || key == XK_A ) {
+					bKeyLeft = true;
+				} else if ( key == XK_Right || key == XK_d || key == XK_D ) {
+					bKeyRight = true;
+				} else if ( key == XK_Up || key == XK_w || key == XK_W ) {
+					bKeyUp = true;
+				} else if ( key == XK_Down || key == XK_s || key == XK_S ) {
+					bKeyDown = true;
+				} else if ( key == XK_space ) {
+					bKeyJump = true;
+				}
 				if ( key == XK_Escape ) {
 					bRunning = false;
 				} else if ( ( ( bCtrl && ( key == XK_s || key == XK_S ) ) || key == XK_F5 ) && pCallbacks != nullptr &&
@@ -658,19 +695,19 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 					fSaveFlashTimer = 0.35f;
 					bSaveFlashOk = bSaved;
 					updateTitle( iSelected, bSaved ? "[SAVED] " : "[SAVE FAILED] " );
-				} else if ( key == XK_a || key == XK_A || key == XK_Left ) {
+				} else if ( !bHasScriptFrame && ( key == XK_a || key == XK_A || key == XK_Left ) ) {
 					fCamYaw -= 0.14f;
-				} else if ( key == XK_d || key == XK_D || key == XK_Right ) {
+				} else if ( !bHasScriptFrame && ( key == XK_d || key == XK_D || key == XK_Right ) ) {
 					fCamYaw += 0.14f;
-				} else if ( key == XK_w || key == XK_W || key == XK_Up ) {
+				} else if ( !bHasScriptFrame && ( key == XK_w || key == XK_W || key == XK_Up ) ) {
 					fCamPitch = fCamPitch < 1.35f ? fCamPitch + 0.10f : 1.35f;
-				} else if ( key == XK_s || key == XK_S || key == XK_Down ) {
+				} else if ( !bHasScriptFrame && ( key == XK_s || key == XK_S || key == XK_Down ) ) {
 					fCamPitch = fCamPitch > -1.35f ? fCamPitch - 0.10f : -1.35f;
 				} else if ( key == XK_q || key == XK_Q ) {
 					fCamDist = fCamDist > 1.8f ? fCamDist - 0.45f : 1.8f;
 				} else if ( key == XK_e || key == XK_E ) {
 					fCamDist = fCamDist < 24.0f ? fCamDist + 0.45f : 24.0f;
-				} else if ( key == XK_space ) {
+				} else if ( !bHasScriptFrame && key == XK_space ) {
 					bPaused = !bPaused;
 				} else if ( key == XK_g || key == XK_G ) {
 					bShowGrid = !bShowGrid;
@@ -717,8 +754,10 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 		const float fDelta = ( float )dRawDelta;
 		if ( !bPaused ) {
 			fSpin += fDelta * 0.75f;
-			if ( pCallbacks != nullptr && pCallbacks->pfnOnFrame != nullptr ) {
-				pCallbacks->pfnOnFrame( dNow - dStart, fDelta, pNodes, nNodeCount, pCallbacks->pUser );
+			if ( bHasScriptFrame ) {
+				const sirGLInputState_t inputState = { ( bKeyRight ? 1.0f : 0.0f ) - ( bKeyLeft ? 1.0f : 0.0f ),
+				                                       ( bKeyDown ? 1.0f : 0.0f ) - ( bKeyUp ? 1.0f : 0.0f ), bKeyJump };
+				pCallbacks->pfnOnFrame( dNow - dStart, fDelta, inputState, pNodes, nNodeCount, pCallbacks->pUser );
 			}
 		}
 		if ( fSaveFlashTimer > 0.0f ) {
@@ -851,12 +890,20 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 
 int sirRunOpenGLWindow( SIRApplication& application, SIRRuntimeHost& runtime, const sirGLViewportCallbacks_t *pCallbacks ) noexcept
 {
+	sirGLSceneNodeVisual_t defaultNode = { { 0.0f, 0.75f, 0.0f }, 1.15f, { 0.24f, 0.78f, 0.94f }, UINT32_MAX, "RootCube" };
+	return sirRunOpenGLSceneWindow( application, runtime, "SIREngine " SIR_VERSION, &defaultNode, 1, pCallbacks );
+}
+
+int sirRunOpenGLSceneWindow( SIRApplication& application, SIRRuntimeHost& runtime, const char *pszTitle,
+                             sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount,
+                             const sirGLViewportCallbacks_t *pCallbacks ) noexcept
+{
 	if ( !runtime.registerInto( application ) || !application.initialize() ) {
 		fputs( "SIREngine: cannot initialize integrated runtime\n", stderr );
 		return 1;
 	}
-	sirGLSceneNodeVisual_t defaultNode = { { 0.0f, 0.75f, 0.0f }, 1.15f, { 0.24f, 0.78f, 0.94f }, UINT32_MAX, "RootCube" };
-	const int nResult = sirRunOpenGLViewportCore( "SIREngine " SIR_VERSION, &defaultNode, 1, &application, pCallbacks );
+	const int nResult =
+	    sirRunOpenGLViewportCore( pszTitle != nullptr ? pszTitle : "SIREngine " SIR_VERSION, pNodes, nNodeCount, &application, pCallbacks );
 	application.shutdown();
 	return nResult;
 }
@@ -871,6 +918,20 @@ int sirRunOpenGLWindow( SIRApplication& application, SIRRuntimeHost& runtime, co
 {
 	( void )application;
 	( void )runtime;
+	( void )pCallbacks;
+	fputs( "SIREngine: OpenGL window backend unavailable on this build\n", stderr );
+	return 1;
+}
+
+int sirRunOpenGLSceneWindow( SIRApplication& application, SIRRuntimeHost& runtime, const char *pszTitle,
+                             sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount,
+                             const sirGLViewportCallbacks_t *pCallbacks ) noexcept
+{
+	( void )application;
+	( void )runtime;
+	( void )pszTitle;
+	( void )pNodes;
+	( void )nNodeCount;
 	( void )pCallbacks;
 	fputs( "SIREngine: OpenGL window backend unavailable on this build\n", stderr );
 	return 1;

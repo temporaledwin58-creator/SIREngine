@@ -20,7 +20,8 @@ target_link_libraries(SIREngine PRIVATE
     SIR::Scripting
     SIR::World
     SIR::Streaming
-    SIR::UI)
+    SIR::UI
+    SIR::EditorAuthoring)
 if(UNIX AND NOT APPLE)
     find_package(OpenGL QUIET)
     find_package(X11 QUIET)

@@ -80,6 +80,8 @@ typedef struct sirEditorViewportSaveContext_s
 	size_t nSourceBytes;
 } sirEditorViewportSaveContext_t;
 
+// [ES] Restaura las posiciones 3D guardadas (# sir_viewport_pos = Vector3(...)) al abrir una escena .tscn en SIREditor.
+// [EN] Restores saved 3D positions (# sir_viewport_pos = Vector3(...)) when opening a .tscn scene in SIREditor.
 static void sirEditorParseSavedViewportPositions( const char *pszSource, size_t nSourceBytes, sirGLSceneNodeVisual_t *pVisuals,
                                                   uint32_t nVisualCount ) noexcept
 {
@@ -118,6 +120,8 @@ static void sirEditorParseSavedViewportPositions( const char *pszSource, size_t 
 	}
 }
 
+// [ES] Serializa las posiciones 3D editadas preservando CRLF/LF y las guarda atomicamente (.sir_tmp + fsync + rename).
+// [EN] Serializes edited 3D node positions preserving CRLF/LF line endings and writes them atomically (.sir_tmp + fsync + rename).
 static bool sirEditorSaveViewportScene( const sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount, void *pUser ) noexcept
 {
 	const sirEditorViewportSaveContext_t *pCtx = ( const sirEditorViewportSaveContext_t * )pUser;

@@ -35,6 +35,8 @@ static bool sirGLIsSoftware( const sirGLProbe_t *pProbe ) noexcept
 	       sirGLHasText( pProbe->szRenderer, "Software Rasterizer" ) || sirGLHasText( pProbe->szRenderer, "SWR" );
 }
 
+// [ES] Valida el piso minimo programable de OpenGL (2.1 / GLSL 1.20) rechazando versiones fijas <= 2.0.
+// [EN] Validates the minimum programmable-shader OpenGL floor (2.1 / GLSL 1.20), rejecting fixed-function versions <= 2.0.
 sirGraphicsResult_t sirGLValidateProgrammable21( const sirGLProbe_t *pProbe ) noexcept
 {
 	if ( pProbe == nullptr ) {
@@ -48,6 +50,8 @@ sirGraphicsResult_t sirGLValidateProgrammable21( const sirGLProbe_t *pProbe ) no
 	return SIR_GRAPHICS_SUCCESS;
 }
 
+// [ES] Mapea la version mayor/menor de OpenGL al perfil de shader GLSL correspondiente (2.1->120 .. 4.6->460).
+// [EN] Maps an OpenGL major/minor version to its corresponding GLSL shader profile (2.1->120 .. 4.6->460).
 uint32_t sirGLShaderProfileForVersion( uint32_t nMajor, uint32_t nMinor ) noexcept
 {
 	if ( nMajor < 2 || ( nMajor == 2 && nMinor < 1 ) ) {

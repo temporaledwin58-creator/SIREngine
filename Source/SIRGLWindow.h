@@ -27,18 +27,31 @@ of merchantability, fitness for a particular purpose and noninfringement.
 class SIRApplication;
 class SIRRuntimeHost;
 
+// [ES] Representacion visual 3D de un nodo de escena (posicion, escala, color, indice de padre y nombre).
+// [EN] 3D visual representation of a scene node (position, scale, color, parent index, and name).
 typedef struct sirGLSceneNodeVisual_s
 {
 	float fPos[3];
 	float fScale;
 	float fColor[3];
-	uint32_t nParentIndex; // UINT32_MAX for root / no parent
+	uint32_t nParentIndex; // [ES] UINT32_MAX para nodo raiz sin padre / [EN] UINT32_MAX for root / no parent
 	char szName[64];
 } sirGLSceneNodeVisual_t;
 
+// [ES] Instantanea de entrada de teclado en tiempo real pasada a scripts SIRLang cada frame.
+// [EN] Real-time keyboard input snapshot passed to SIRLang scripts on each frame.
+typedef struct sirGLInputState_s
+{
+	float fAxisX;
+	float fAxisZ;
+	bool bJump;
+} sirGLInputState_t;
+
+// [ES] Callbacks opcionales del viewport: guardado atomico (Ctrl+S / F5) y actualizacion por frame (scripts).
+// [EN] Optional viewport callbacks: atomic scene save (Ctrl+S / F5) and per-frame update (scripts).
 typedef bool ( *sirGLSaveCallback_t )( const sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount, void *pUser ) noexcept;
-typedef void ( *sirGLFrameCallback_t )( double dElapsedSeconds, float fDeltaSeconds, sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount,
-                                        void *pUser ) noexcept;
+typedef void ( *sirGLFrameCallback_t )( double dElapsedSeconds, float fDeltaSeconds, const sirGLInputState_t& input,
+                                        sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount, void *pUser ) noexcept;
 
 typedef struct sirGLViewportCallbacks_s
 {
@@ -47,8 +60,19 @@ typedef struct sirGLViewportCallbacks_s
 	void *pUser;
 } sirGLViewportCallbacks_t;
 
+// [ES] Abre el viewport OpenGL (2.1..4.6) con un cubo por defecto y el runtime integrado.
+// [EN] Opens the OpenGL viewport (2.1..4.6) with a default cube and the integrated runtime.
 int sirRunOpenGLWindow( SIRApplication& application, SIRRuntimeHost& runtime,
                         const sirGLViewportCallbacks_t *pCallbacks = nullptr ) noexcept;
+
+// [ES] Abre el viewport OpenGL en modo motor con una lista de nodos cargados desde .tscn y runtime activo.
+// [EN] Opens the OpenGL viewport in engine mode with nodes loaded from a .tscn scene and active runtime.
+int sirRunOpenGLSceneWindow( SIRApplication& application, SIRRuntimeHost& runtime, const char *pszTitle,
+                             sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount,
+                             const sirGLViewportCallbacks_t *pCallbacks = nullptr ) noexcept;
+
+// [ES] Abre el viewport OpenGL en modo editor (SIREditor --view-scene) con gizmo RGB y guardado atomico.
+// [EN] Opens the OpenGL viewport in editor mode (SIREditor --view-scene) with RGB gizmo and atomic save.
 int sirRunOpenGLSceneViewport( const char *pszTitle, sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount,
                                const sirGLViewportCallbacks_t *pCallbacks = nullptr ) noexcept;
 

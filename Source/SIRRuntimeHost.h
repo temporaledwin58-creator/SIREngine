@@ -34,6 +34,8 @@ of merchantability, fitness for a particular purpose and noninfringement.
 #include <Renderer/Graph/SIRFrameGraph.h>
 #include <Renderer/SIRGraphicsRegistry.h>
 
+// [ES] Sistema de trabajos del runtime: inicializa memoria acotada (64 MiB virtual / 16 MiB commit) y el planificador de tareas lock-free.
+// [EN] Runtime jobs system: initializes bounded memory (64 MiB virtual / 16 MiB commit) and the lock-free task scheduler.
 class SIRRuntimeJobsSystem final : public SIREngineSystem
 {
 public:
@@ -55,6 +57,8 @@ private:
 	bool m_bInitialized = false;
 };
 
+// [ES] Sistema de audio del runtime: conecta SIRAudioSystem con el backend open-source SIROpenALBackend.
+// [EN] Runtime audio system: wires SIRAudioSystem with the open-source SIROpenALBackend.
 class SIRRuntimeAudioSystem final : public SIREngineSystem
 {
 public:
@@ -78,6 +82,8 @@ private:
 	bool m_bInitialized = false;
 };
 
+// [ES] Sistema grafico del runtime: mantiene el registro ABI de drivers y el FrameGraph activo.
+// [EN] Runtime graphics system: owns the graphics driver ABI registry and active FrameGraph.
 class SIRRuntimeGraphicsSystem final : public SIREngineSystem
 {
 public:
@@ -97,8 +103,8 @@ private:
 	bool m_bInitialized = false;
 };
 
-// Integrated runtime host that wires Core/Jobs, Audio (OpenAL), and Graphics
-// into SIRApplication's deterministic lifecycle.
+// [ES] Anfitrion integrado del runtime que conecta Jobs, Audio (OpenAL) y Graficos en el ciclo de vida determinista de SIRApplication.
+// [EN] Integrated runtime host that wires Core/Jobs, Audio (OpenAL), and Graphics into SIRApplication's deterministic lifecycle.
 class SIRRuntimeHost
 {
 public:

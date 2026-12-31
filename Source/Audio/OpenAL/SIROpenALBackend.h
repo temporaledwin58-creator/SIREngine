@@ -41,11 +41,10 @@ typedef struct sirOpenALVoice_s
 	bool bPaused;
 } sirOpenALVoice_t;
 
-// Open-source OpenAL / OpenAL Soft implementation of the portable
-// sirAudioBackendOps_t ABI v2 contract. When compiled with
-// SIR_AUDIO_OPENAL_NATIVE=1 (via SIR_WITH_OPENAL_SOFT or SIR_WITH_OPENAL),
-// drives real OpenAL devices and sources; otherwise operates as a
-// deterministic software/headless audio mixer state machine.
+// [ES] Implementacion open-source de OpenAL / OpenAL Soft para el contrato ABI v2 de audio (sirAudioBackendOps_t).
+//      Con SIR_AUDIO_OPENAL_NATIVE=1 controla dispositivos/fuentes OpenAL reales; si no, opera como mezclador software determinista.
+// [EN] Open-source OpenAL / OpenAL Soft implementation of the portable sirAudioBackendOps_t ABI v2 contract.
+//      When compiled with SIR_AUDIO_OPENAL_NATIVE=1, drives real OpenAL devices and sources; otherwise runs as a deterministic software/headless mixer.
 class SIROpenALBackend
 {
 public:
