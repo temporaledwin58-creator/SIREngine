@@ -58,6 +58,19 @@ int main( void )
 	assert( !sirWorldAABBOverlaps( boxA, boxBad ) );
 	assert( !sirWorldAABBContainsPoint( boxBad, ptInside ) );
 
-	puts( "SIRWorldCollision AABB and sphere tests passed" );
+	// [ES] Interseccion rayo-AABB (ray-picking 3D) / [EN] Ray-AABB intersection (3D ray-picking)
+	const float rayOrig[3] = { 0.0f, 0.75f, 4.0f };
+	const float rayDirHit[3] = { 0.0f, 0.0f, -1.0f };
+	const float rayDirMiss[3] = { 0.0f, 1.0f, 0.0f };
+	const float rayDirBehind[3] = { 0.0f, 0.0f, 1.0f };
+	float fHitDist = 0.0f;
+	assert( sirWorldRayIntersectAABB( rayOrig, rayDirHit, boxA, &fHitDist ) );
+	assert( fabsf( fHitDist - 3.5f ) < 0.001f );
+	assert( !sirWorldRayIntersectAABB( rayOrig, rayDirMiss, boxA, &fHitDist ) );
+	assert( !sirWorldRayIntersectAABB( rayOrig, rayDirBehind, boxA, &fHitDist ) );
+	assert( sirWorldRayIntersectAABB( cA, rayDirHit, boxA, &fHitDist ) && fHitDist == 0.0f );
+	assert( !sirWorldRayIntersectAABB( rayOrig, rayDirHit, boxBad, &fHitDist ) );
+
+	puts( "SIRWorldCollision AABB, sphere, and ray-picking tests passed" );
 	return 0;
 }

@@ -56,4 +56,11 @@ bool sirWorldSphereOverlaps( const float fCenterA[3], float fRadiusA, const floa
 // [EN] Computes the minimum translation vector (MTV) to push 'a' out of 'b'; returns false if not overlapping.
 bool sirWorldAABBPenetration( const sirWorldAABB_t& a, const sirWorldAABB_t& b, float fOutMTV[3] ) noexcept;
 
+// [ES] Interseccion rayo-AABB (metodo slab Kay-Kajiya) para seleccion 3D (ray-picking) sin asignacion en heap.
+//      Devuelve true si el rayo impacta la caja en t >= 0 y escribe la distancia minima en *pOutDistance.
+// [EN] Ray-AABB intersection (Kay-Kajiya slab method) for 3D ray-picking with zero heap allocation.
+//      Returns true if the ray hits the box at t >= 0 and writes the closest hit distance to *pOutDistance.
+bool sirWorldRayIntersectAABB( const float fOrigin[3], const float fDir[3], const sirWorldAABB_t& box,
+                               float *pOutDistance ) noexcept;
+
 #endif // __SIRENGINE_SIRWORLDCOLLISION_H__

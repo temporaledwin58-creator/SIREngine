@@ -111,3 +111,45 @@ bool sirWorldAABBPenetration( const sirWorldAABB_t& a, const sirWorldAABB_t& b, 
 	fOutMTV[iBestAxis] = fBestSigned;
 	return true;
 }
+
+bool sirWorldRayIntersectAABB( const float fOrigin[3], const float fDir[3], const sirWorldAABB_t& box,
+                               float *pOutDistance ) noexcept
+{
+	if ( fOrigin == nullptr || fDir == nullptr || !sirWorldVec3Finite( fOrigin ) || !sirWorldVec3Finite( fDir ) ||
+	     !sirWorldAABBValid( box ) ) {
+		return false;
+	}
+	float fTMin = 0.0f;
+	float fTMax = 1e30f;
+	for ( uint32_t i = 0; i < 3; ++i ) {
+		if ( fabsf( fDir[i] ) < 1e-7f ) {
+			// [ES] Rayo paralelo al plano del eje: solo impacta si el origen cae dentro del rango [min, max].
+			// [EN] Ray parallel to axis slab: only hits if origin lies within [min, max].
+			if ( fOrigin[i] < box.fMin[i] || fOrigin[i] > box.fMax[i] ) {
+				return false;
+			}
+		} else {
+			const float fInvD = 1.0f / fDir[i];
+			float fT1 = ( box.fMin[i] - fOrigin[i] ) * fInvD;
+			float fT2 = ( box.fMax[i] - fOrigin[i] ) * fInvD;
+			if ( fT1 > fT2 ) {
+				const float fTmp = fT1;
+				fT1 = fT2;
+				fT2 = fTmp;
+			}
+			if ( fT1 > fTMin ) {
+				fTMin = fT1;
+			}
+			if ( fT2 < fTMax ) {
+				fTMax = fT2;
+			}
+			if ( fTMin > fTMax ) {
+				return false;
+			}
+		}
+	}
+	if ( pOutDistance != nullptr ) {
+		*pOutDistance = fTMin;
+	}
+	return true;
+}

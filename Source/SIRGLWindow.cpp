@@ -15,6 +15,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 
 #include <SIRGLWindow.h>
 #include <SIRRuntimeHost.h>
+#include <World/Collision/SIRWorldCollision.h>
 
 #include <stdio.h>
 
@@ -326,6 +327,55 @@ static void sirBuildOrbitViewProj( float fYaw, float fPitch, float fDistance, fl
 	sirMat4Multiply( proj, view, out );
 }
 
+// [ES] Desproyecta un pixel de pantalla (mouseX, mouseY) a un rayo 3D en espacio mundo usando la misma camara orbital.
+// [EN] Unprojects a screen pixel (mouseX, mouseY) into a world-space 3D ray matching the orbit camera.
+static void sirBuildOrbitPickRay( int iMouseX, int iMouseY, uint32_t nWidth, uint32_t nHeight, float fYaw, float fPitch,
+                                  float fDistance, float fOutOrigin[3], float fOutDir[3] ) noexcept
+{
+	const float fFov = 1.04719755f;
+	const float fScale = 1.0f / tanf( fFov * 0.5f );
+	const float fW = nWidth > 0 ? ( float )nWidth : 1.0f;
+	const float fH = nHeight > 0 ? ( float )nHeight : 1.0f;
+	const float fAspect = fW / fH;
+	const float fNdcX = ( 2.0f * ( ( float )iMouseX + 0.5f ) / fW ) - 1.0f;
+	const float fNdcY = 1.0f - ( 2.0f * ( ( float )iMouseY + 0.5f ) / fH );
+
+	const float cx = cosf( fPitch );
+	const float sx = sinf( fPitch );
+	const float cy = cosf( fYaw );
+	const float sy = sinf( fYaw );
+
+	// [ES] Origen del rayo: inversa de (trans * rotX * rotY) aplicada a (0,0,0) = R_y^T * R_x^T * (0,0,fDistance).
+	// [EN] Ray origin: inverse of (trans * rotX * rotY) applied to (0,0,0) = R_y^T * R_x^T * (0,0,fDistance).
+	const float fOrigY1 = sx * fDistance;
+	const float fOrigZ1 = cx * fDistance;
+	fOutOrigin[0] = -sy * fOrigZ1;
+	fOutOrigin[1] = fOrigY1;
+	fOutOrigin[2] = cy * fOrigZ1;
+
+	// [ES] Direccion en espacio vista -> espacio mundo mediante R_y^T * R_x^T.
+	// [EN] View-space ray direction -> world space via R_y^T * R_x^T.
+	const float vx = fNdcX * fAspect / fScale;
+	const float vy = fNdcY / fScale;
+	const float vz = -1.0f;
+	const float dx1 = vx;
+	const float dy1 = cx * vy + sx * vz;
+	const float dz1 = -sx * vy + cx * vz;
+	const float wx = cy * dx1 - sy * dz1;
+	const float wy = dy1;
+	const float wz = sy * dx1 + cy * dz1;
+	const float fLen = sqrtf( wx * wx + wy * wy + wz * wz );
+	if ( fLen > 1e-6f ) {
+		fOutDir[0] = wx / fLen;
+		fOutDir[1] = wy / fLen;
+		fOutDir[2] = wz / fLen;
+	} else {
+		fOutDir[0] = 0.0f;
+		fOutDir[1] = 0.0f;
+		fOutDir[2] = -1.0f;
+	}
+}
+
 static void sirBuildModelMatrix( const float fPos[3], float fScale, float fRotY, float fRotX, float out[16] ) noexcept
 {
 	const float cy = cosf( fRotY );
@@ -612,6 +662,9 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	bool bPaused = pApplication == nullptr;
 	bool bShowGrid = true;
 	bool bDragging = false;
+	bool bMovedWhileDragging = false;
+	int iPressMouseX = 0;
+	int iPressMouseY = 0;
 	int iLastMouseX = 0;
 	int iLastMouseY = 0;
 	uint32_t iSelected = 0;
@@ -642,6 +695,9 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			} else if ( event.type == ButtonPress ) {
 				if ( event.xbutton.button == Button1 || event.xbutton.button == Button3 ) {
 					bDragging = true;
+					bMovedWhileDragging = false;
+					iPressMouseX = event.xbutton.x;
+					iPressMouseY = event.xbutton.y;
 					iLastMouseX = event.xbutton.x;
 					iLastMouseY = event.xbutton.y;
 				} else if ( event.xbutton.button == Button4 ) {
@@ -650,12 +706,37 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 					fCamDist = fCamDist < 24.0f ? fCamDist + 0.55f : 24.0f;
 				}
 			} else if ( event.type == ButtonRelease ) {
+				if ( event.xbutton.button == Button1 && !bMovedWhileDragging && nNodeCount > 0 ) {
+					// [ES] Clic izquierdo sin arrastre: ray-picking 3D contra el AABB de cada nodo para seleccionar el mas cercano.
+					// [EN] Left-click without drag: 3D ray-picking against each node's AABB to select the closest hit.
+					float fRayOrigin[3] = {};
+					float fRayDir[3] = {};
+					sirBuildOrbitPickRay( event.xbutton.x, event.xbutton.y, nWidth, nHeight, fCamYaw, fCamPitch, fCamDist, fRayOrigin,
+					                      fRayDir );
+					uint32_t iBestNode = UINT32_MAX;
+					float fBestDist = 1e30f;
+					for ( uint32_t iNode = 0; iNode < nNodeCount; ++iNode ) {
+						const sirWorldAABB_t box = sirWorldMakeCubeAABB( pNodes[iNode].fPos, pNodes[iNode].fScale * 1.15f );
+						float fDist = 0.0f;
+						if ( sirWorldRayIntersectAABB( fRayOrigin, fRayDir, box, &fDist ) && fDist < fBestDist ) {
+							fBestDist = fDist;
+							iBestNode = iNode;
+						}
+					}
+					if ( iBestNode != UINT32_MAX ) {
+						iSelected = iBestNode;
+						updateTitle( iSelected, nullptr );
+					}
+				}
 				if ( event.xbutton.button == Button1 || event.xbutton.button == Button3 ) {
 					bDragging = false;
 				}
 			} else if ( event.type == MotionNotify && bDragging ) {
 				const int nDx = event.xmotion.x - iLastMouseX;
 				const int nDy = event.xmotion.y - iLastMouseY;
+				if ( abs( event.xmotion.x - iPressMouseX ) + abs( event.xmotion.y - iPressMouseY ) > 4 ) {
+					bMovedWhileDragging = true;
+				}
 				iLastMouseX = event.xmotion.x;
 				iLastMouseY = event.xmotion.y;
 				fCamYaw += ( float )nDx * 0.008f;
