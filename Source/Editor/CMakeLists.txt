@@ -9,6 +9,7 @@ add_library(SIREditorAuthoring STATIC
     Scene/SIREditorScalarBinding.cpp
     Scene/SIREditorResourceReferences.cpp
     Scene/SIREditorFileSave.cpp
+    Scene/SIREditorTransformHistory.cpp
     Widgets/SIREditorVirtualList.cpp
     Widgets/SIREditorHierarchyModel.cpp
     Host/SIREditorSceneWorkspace.cpp)

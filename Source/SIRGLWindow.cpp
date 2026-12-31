@@ -15,6 +15,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 
 #include <SIRGLWindow.h>
 #include <SIRRuntimeHost.h>
+#include <Editor/Scene/SIREditorTransformHistory.h>
 #include <World/Collision/SIRWorldCollision.h>
 
 #include <stdio.h>
@@ -523,7 +524,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	const bool bUseVAO = bUseGLSL330 && bSupportsVAO;
 	printf( "%s OpenGL viewport active: %s (%s | %s)\n", pszWindowPrefix, pszRendererStr, pszVersionStr,
 	        bUseGLSL330 ? "GLSL 330 + VAO" : "GL 2.1 / GLSL 120" );
-	puts( "Controls: Mouse Drag / WASD / Arrows = orbit | Scroll / Q,E = zoom | Tab/N/P = select node | I/J/K/L/U/O = move node | Ctrl+S/F5 = save | G = grid | Space = pause | R = reset | Esc = quit" );
+	puts( "Controls: Click = select | Drag/WASD/Arrows = orbit | Scroll/Q,E = zoom | Tab/N/P = cycle | I/J/K/L/U/O = move | Ctrl+Z/Y = undo/redo | Ctrl+S/F5 = save | G = grid | Space = pause | R = reset | Esc = quit" );
 
 	auto updateTitle = [&]( uint32_t iSelected, const char *pszStatus ) {
 		char szTitle[256] = {};
@@ -677,6 +678,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	bool bKeyDown = false;
 	bool bKeyJump = false;
 	const bool bHasScriptFrame = pCallbacks != nullptr && pCallbacks->pfnOnFrame != nullptr;
+	SIREditorTransformHistory transformHistory;
 
 	bool bRunning = true;
 	const double dStart = sirMonotonicSeconds();
@@ -762,6 +764,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			} else if ( event.type == KeyPress ) {
 				const KeySym key = XLookupKeysym( &event.xkey, 0 );
 				const bool bCtrl = ( event.xkey.state & ControlMask ) != 0;
+				const bool bShift = ( event.xkey.state & ShiftMask ) != 0;
 				if ( key == XK_Left || key == XK_a || key == XK_A ) {
 					bKeyLeft = true;
 				} else if ( key == XK_Right || key == XK_d || key == XK_D ) {
@@ -781,6 +784,24 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 					fSaveFlashTimer = 0.35f;
 					bSaveFlashOk = bSaved;
 					updateTitle( iSelected, bSaved ? "[SAVED] " : "[SAVE FAILED] " );
+				} else if ( bCtrl && ( key == XK_y || key == XK_Y || ( bShift && ( key == XK_z || key == XK_Z ) ) ) ) {
+					// [ES] Rehacer la ultima transformacion deshecha (Ctrl+Y o Ctrl+Shift+Z).
+					// [EN] Redo the last undone node transform (Ctrl+Y or Ctrl+Shift+Z).
+					sirEditorTransformEdit_t edit = {};
+					if ( transformHistory.redo( &edit ) && edit.nNodeIndex < nNodeCount ) {
+						memcpy( pNodes[edit.nNodeIndex].fPos, edit.fAfter, sizeof( edit.fAfter ) );
+						iSelected = edit.nNodeIndex;
+						updateTitle( iSelected, "[REDO] " );
+					}
+				} else if ( bCtrl && ( key == XK_z || key == XK_Z ) ) {
+					// [ES] Deshacer la ultima transformacion de nodo (Ctrl+Z).
+					// [EN] Undo the last node transform (Ctrl+Z).
+					sirEditorTransformEdit_t edit = {};
+					if ( transformHistory.undo( &edit ) && edit.nNodeIndex < nNodeCount ) {
+						memcpy( pNodes[edit.nNodeIndex].fPos, edit.fBefore, sizeof( edit.fBefore ) );
+						iSelected = edit.nNodeIndex;
+						updateTitle( iSelected, "[UNDO] " );
+					}
 				} else if ( !bHasScriptFrame && ( key == XK_a || key == XK_A || key == XK_Left ) ) {
 					fCamYaw -= 0.14f;
 				} else if ( !bHasScriptFrame && ( key == XK_d || key == XK_D || key == XK_Right ) ) {
@@ -807,6 +828,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				            ( key == XK_i || key == XK_I || key == XK_k || key == XK_K || key == XK_j || key == XK_J ||
 				              key == XK_l || key == XK_L || key == XK_u || key == XK_U || key == XK_o || key == XK_O ) ) {
 					const float fStep = 0.25f;
+					float fBefore[3] = { pNodes[iSelected].fPos[0], pNodes[iSelected].fPos[1], pNodes[iSelected].fPos[2] };
 					if ( key == XK_j || key == XK_J ) {
 						pNodes[iSelected].fPos[0] -= fStep;
 					} else if ( key == XK_l || key == XK_L ) {
@@ -820,6 +842,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 					} else if ( key == XK_o || key == XK_O ) {
 						pNodes[iSelected].fPos[1] -= fStep;
 					}
+					transformHistory.push( iSelected, fBefore, pNodes[iSelected].fPos );
 					updateTitle( iSelected, nullptr );
 				} else if ( key == XK_r || key == XK_R ) {
 					fCamYaw = 0.55f;

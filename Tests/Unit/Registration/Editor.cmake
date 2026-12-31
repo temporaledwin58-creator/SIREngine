@@ -111,6 +111,13 @@ target_link_libraries(SIREditorFileSaveTests PRIVATE SIR::EditorAuthoring)
 add_test(NAME editor.scene.atomic-file-save COMMAND SIREditorFileSaveTests)
 sir_configure_owned_target(SIREditorFileSaveTests)
 
+# [ES] Test unitario del historial acotado Undo/Redo de transformaciones 3D (Modulo 4.4B).
+# [EN] Unit test for the bounded 3D transform Undo/Redo history (Milestone 4.4B).
+add_executable(SIREditorTransformHistoryTests SIREditorTransformHistoryTests.cpp)
+target_link_libraries(SIREditorTransformHistoryTests PRIVATE SIR::EditorAuthoring)
+add_test(NAME editor.scene.transform-history COMMAND SIREditorTransformHistoryTests)
+sir_configure_owned_target(SIREditorTransformHistoryTests)
+
 # Source-format scalar edit preservation and fail-closed writer.
 add_executable(SIREditorTextWriterTests SIREditorTextWriterTests.cpp)
 target_link_libraries(SIREditorTextWriterTests PRIVATE SIR::EditorAuthoring)
