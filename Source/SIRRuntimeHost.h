@@ -72,6 +72,14 @@ public:
 	SIRAudioSystem& getAudio( void ) noexcept { return m_Audio; }
 	const SIROpenALBackend& getBackend( void ) const noexcept { return m_OpenAL; }
 
+	// [ES] Configura un archivo .wav opcional para el evento SFX ID 1 antes de initialize().
+	// [EN] Configures an optional .wav file for SFX event ID 1 prior to initialize().
+	void setCustomSfxPath( const char *pszWavPath ) noexcept;
+
+	// [ES] Carga un archivo .wav PCM (tope 4 MiB UMA) y lo registra en SIROpenALBackend para nEventId.
+	// [EN] Loads a PCM .wav file (4 MiB UMA cap) and uploads it into SIROpenALBackend for nEventId.
+	bool loadWavFile( uint64_t nEventId, const char *pszWavPath ) noexcept;
+
 private:
 	static void *audioAlloc( void *pUserData, size_t nBytes, size_t nAlignment ) noexcept;
 	static void audioFree( void *pUserData, void *pMemory, size_t nBytes, size_t nAlignment ) noexcept;
@@ -79,6 +87,7 @@ private:
 	sirContainerAllocator_t m_Allocator = {};
 	SIROpenALBackend m_OpenAL;
 	SIRAudioSystem m_Audio;
+	char m_szCustomSfxPath[512] = {};
 	bool m_bInitialized = false;
 };
 

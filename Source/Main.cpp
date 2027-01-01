@@ -265,10 +265,10 @@ static bool sirLoadTextureFileBounded( const char *pszTexPath, sirLoadedTexture_
 	return true;
 }
 
-// [ES] Carga una escena .tscn con SIREditorSceneWorkspace (presupuesto base 512 MiB UMA) y la ejecuta en el viewport 3D con script, malla y textura opcionales.
-// [EN] Loads a .tscn scene via SIREditorSceneWorkspace (512 MiB UMA base budget) and runs it in the 3D viewport with optional script, mesh, and texture.
+// [ES] Carga una escena .tscn con SIREditorSceneWorkspace (presupuesto base 512 MiB UMA) y la ejecuta en el viewport 3D con script, malla, textura y audio SFX opcionales.
+// [EN] Loads a .tscn scene via SIREditorSceneWorkspace (512 MiB UMA base budget) and runs it in the 3D viewport with optional script, mesh, texture, and SFX audio.
 static int sirRunSceneFile( const char *pszScenePath, const char *pszScriptPath, const char *pszMeshPath,
-                            const char *pszTexPath ) noexcept
+                            const char *pszTexPath, const char *pszSfxPath ) noexcept
 {
 	constexpr uint64_t N_MIB = UINT64_C( 1024 ) * 1024;
 	SIRMemoryManager memory;
@@ -380,6 +380,9 @@ static int sirRunSceneFile( const char *pszScenePath, const char *pszScriptPath,
 
 	SIRApplication application;
 	SIRRuntimeHost runtime;
+	if ( pszSfxPath != nullptr ) {
+		runtime.getAudio().setCustomSfxPath( pszSfxPath );
+	}
 	char szTitle[160] = {};
 	snprintf( szTitle, sizeof( szTitle ), "SIREngine %s (%u nodes)", SIR_VERSION, nVisualCount );
 	sirLoadedObjMesh_t mesh = {};
@@ -438,7 +441,7 @@ int main( int nArgs, char **pszArgs )
 		}
 
 		if ( strcmp( pszArgs[1], "--help" ) == 0 ) {
-			puts( "Usage: SIREngine [--version|--help|--input-window|--gl-window [--script <file.sir>] [--mesh <file.obj>] [--texture <file.bmp|tga>]|--scene <file.tscn> [--script <file.sir>] [--mesh <file.obj>] [--texture <file.bmp|tga>]|--runtime-info]" );
+			puts( "Usage: SIREngine [--version|--help|--input-window|--gl-window [--script <file.sir>] [--mesh <file.obj>] [--texture <file.bmp|tga>] [--sfx <file.wav>]|--scene <file.tscn> [--script <file.sir>] [--mesh <file.obj>] [--texture <file.bmp|tga>] [--sfx <file.wav>]|--runtime-info]" );
 			return 0;
 		}
 
@@ -455,6 +458,7 @@ int main( int nArgs, char **pszArgs )
 			const char *pszScriptPath = nullptr;
 			const char *pszMeshPath = nullptr;
 			const char *pszTexPath = nullptr;
+			const char *pszSfxPath = nullptr;
 			for ( int i = 3; i < nArgs; ++i ) {
 				if ( strcmp( pszArgs[i], "--script" ) == 0 && i + 1 < nArgs ) {
 					pszScriptPath = pszArgs[++i];
@@ -462,18 +466,21 @@ int main( int nArgs, char **pszArgs )
 					pszMeshPath = pszArgs[++i];
 				} else if ( strcmp( pszArgs[i], "--texture" ) == 0 && i + 1 < nArgs ) {
 					pszTexPath = pszArgs[++i];
+				} else if ( strcmp( pszArgs[i], "--sfx" ) == 0 && i + 1 < nArgs ) {
+					pszSfxPath = pszArgs[++i];
 				} else {
 					fputs( "Unknown option\n", stderr );
 					return 2;
 				}
 			}
-			return sirRunSceneFile( pszScenePath, pszScriptPath, pszMeshPath, pszTexPath );
+			return sirRunSceneFile( pszScenePath, pszScriptPath, pszMeshPath, pszTexPath, pszSfxPath );
 		}
 
 		if ( strcmp( pszArgs[1], "--gl-window" ) == 0 ) {
 			const char *pszScriptPath = nullptr;
 			const char *pszMeshPath = nullptr;
 			const char *pszTexPath = nullptr;
+			const char *pszSfxPath = nullptr;
 			for ( int i = 2; i < nArgs; ++i ) {
 				if ( strcmp( pszArgs[i], "--script" ) == 0 && i + 1 < nArgs ) {
 					pszScriptPath = pszArgs[++i];
@@ -481,6 +488,8 @@ int main( int nArgs, char **pszArgs )
 					pszMeshPath = pszArgs[++i];
 				} else if ( strcmp( pszArgs[i], "--texture" ) == 0 && i + 1 < nArgs ) {
 					pszTexPath = pszArgs[++i];
+				} else if ( strcmp( pszArgs[i], "--sfx" ) == 0 && i + 1 < nArgs ) {
+					pszSfxPath = pszArgs[++i];
 				} else {
 					fputs( "Unknown option\n", stderr );
 					return 2;
@@ -488,6 +497,9 @@ int main( int nArgs, char **pszArgs )
 			}
 			SIRApplication application;
 			SIRRuntimeHost runtime;
+			if ( pszSfxPath != nullptr ) {
+				runtime.getAudio().setCustomSfxPath( pszSfxPath );
+			}
 			sirLoadedObjMesh_t mesh = {};
 			if ( pszMeshPath != nullptr && !sirLoadObjFileBounded( pszMeshPath, &mesh ) ) {
 				return 2;

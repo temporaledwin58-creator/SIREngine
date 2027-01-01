@@ -16,6 +16,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 #include <SIRRuntimeHost.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 // [ES] Inicializa el dominio de memoria y el planificador de tareas con hasta 4 workers locales.
 // [EN] Initializes the memory domain and task scheduler with up to 4 local worker threads.
@@ -81,6 +82,59 @@ void SIRRuntimeAudioSystem::audioFree( void *pUserData, void *pMemory, size_t nB
 	free( pMemory );
 }
 
+void SIRRuntimeAudioSystem::setCustomSfxPath( const char *pszWavPath ) noexcept
+{
+	m_szCustomSfxPath[0] = '\0';
+	if ( pszWavPath == nullptr || pszWavPath[0] == '\0' ) {
+		return;
+	}
+	const size_t nLen = strlen( pszWavPath );
+	if ( nLen < sizeof( m_szCustomSfxPath ) ) {
+		memcpy( m_szCustomSfxPath, pszWavPath, nLen + 1u );
+	}
+}
+
+bool SIRRuntimeAudioSystem::loadWavFile( uint64_t nEventId, const char *pszWavPath ) noexcept
+{
+	if ( nEventId == 0u || pszWavPath == nullptr || pszWavPath[0] == '\0' ) {
+		return false;
+	}
+	FILE *pFile = fopen( pszWavPath, "rb" );
+	if ( pFile == nullptr ) {
+		fprintf( stderr, "SIRAudio: cannot open WAV file %s\n", pszWavPath );
+		return false;
+	}
+	// [ES] Tope de 4 MiB por archivo SFX .wav para mantener disciplina de memoria UMA 512 MB.
+	// [EN] 4 MiB cap per SFX .wav file to uphold the 512 MB UMA runtime memory budget.
+	constexpr size_t MAX_WAV_BYTES = 4u * 1024u * 1024u;
+	uint8_t *pRaw = ( uint8_t * )malloc( MAX_WAV_BYTES );
+	if ( pRaw == nullptr ) {
+		( void )fclose( pFile );
+		return false;
+	}
+	const size_t nRead = fread( pRaw, 1u, MAX_WAV_BYTES, pFile );
+	const int nExtra = fgetc( pFile );
+	const bool bReadOk = !ferror( pFile ) && nExtra == EOF && nRead > 0u;
+	( void )fclose( pFile );
+	if ( !bReadOk ) {
+		free( pRaw );
+		fprintf( stderr, "SIRAudio: failed reading WAV file %s (empty or >4 MiB)\n", pszWavPath );
+		return false;
+	}
+	sirWavPcmView_t pcm = {};
+	const sirWavDecodeResult_t eDec = sirAudioDecodeWavMemory( pRaw, nRead, &pcm );
+	const bool bLoaded = eDec == SIR_WAV_OK && m_OpenAL.loadPcmBuffer( nEventId, pcm );
+	free( pRaw );
+	if ( bLoaded ) {
+		printf( "SIRAudio: loaded WAV SFX %s (%u Hz, %u ch, %u-bit -> event %llu, %s)\n", pszWavPath, pcm.nSampleRate,
+		        ( unsigned )pcm.nChannels, ( unsigned )pcm.nBitsPerSample, ( unsigned long long )nEventId,
+		        m_OpenAL.isNativeDeviceOpen() ? "OpenAL native" : "headless" );
+	} else {
+		fprintf( stderr, "SIRAudio: invalid PCM WAV file %s (code %u)\n", pszWavPath, ( unsigned )eDec );
+	}
+	return bLoaded;
+}
+
 // [ES] Inicializa el sistema de audio usando SIROpenALBackend y el asignador del dominio de audio.
 // [EN] Initializes the audio system using SIROpenALBackend and the audio-domain allocator.
 sirSystemResult_t SIRRuntimeAudioSystem::initialize( void ) noexcept
@@ -106,14 +160,20 @@ sirSystemResult_t SIRRuntimeAudioSystem::initialize( void ) noexcept
 	if ( m_Audio.initialize( config, &m_Allocator, ops, &m_OpenAL, nullptr ) != SIR_AUDIO_OK ) {
 		return SIR_SYSTEM_ERROR;
 	}
-	// [ES] Precarga un efecto SFX sintetizado por defecto (ID 1) en stack sin asignar heap.
-	// [EN] Preloads a default synthesized SFX beep (ID 1) on the stack with zero heap allocation.
-	uint8_t szBeepWav[44 + 4410 * 2] = {};
-	size_t nWavBytes = 0;
-	sirWavPcmView_t pcm = {};
-	if ( sirAudioSynthesizeBeepWav( szBeepWav, sizeof( szBeepWav ), 22050u, 880.0f, 100u, &nWavBytes ) &&
-	     sirAudioDecodeWavMemory( szBeepWav, nWavBytes, &pcm ) == SIR_WAV_OK ) {
-		( void )m_OpenAL.loadPcmBuffer( 1u, pcm );
+	// [ES] Si el usuario indico --sfx <archivo.wav>, lo carga en ID 1; si no, precarga el beep sintetizado de 880 Hz.
+	// [EN] If the user supplied --sfx <file.wav>, loads it into ID 1; otherwise preloads the synthesized 880 Hz beep.
+	bool bLoadedCustom = false;
+	if ( m_szCustomSfxPath[0] != '\0' ) {
+		bLoadedCustom = loadWavFile( 1u, m_szCustomSfxPath );
+	}
+	if ( !bLoadedCustom ) {
+		uint8_t szBeepWav[44 + 4410 * 2] = {};
+		size_t nWavBytes = 0;
+		sirWavPcmView_t pcm = {};
+		if ( sirAudioSynthesizeBeepWav( szBeepWav, sizeof( szBeepWav ), 22050u, 880.0f, 100u, &nWavBytes ) &&
+		     sirAudioDecodeWavMemory( szBeepWav, nWavBytes, &pcm ) == SIR_WAV_OK ) {
+			( void )m_OpenAL.loadPcmBuffer( 1u, pcm );
+		}
 	}
 	m_bInitialized = true;
 	return SIR_SYSTEM_OK;
