@@ -84,6 +84,9 @@ typedef struct sirGLViewportCallbacks_s
 	// [EN] Optional per-node .obj mesh table (referenced by sirGLSceneNodeVisual_t::nMeshIndex 1..N).
 	const sirGLMeshSlot_t *pNodeMeshSlots;
 	uint32_t nNodeMeshSlotCount;
+	// [ES] Habilita modo Play/Stop con tecla F6 (captura posiciones al entrar y las restaura al detener en SIREditor).
+	// [EN] Enables F6 Play/Stop toggle (captures node positions on Play and restores them on Stop in SIREditor).
+	bool bAllowPlayToggle;
 } sirGLViewportCallbacks_t;
 
 // [ES] Abre el viewport OpenGL (2.1..4.6) con un cubo por defecto y el runtime integrado.

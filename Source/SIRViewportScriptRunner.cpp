@@ -1,0 +1,394 @@
+/*
+===========================================================================
+SIREngine MPLv2 Source Code
+Copyright (C) 2023-2027 Noah Van Til
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v2. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+This software is provided "as is", without warranty of any kind,
+express or implied, including but not limited to the warranties
+of merchantability, fitness for a particular purpose and noninfringement.
+===========================================================================
+*/
+
+#include <SIRViewportScriptRunner.h>
+#include <SIRRuntimeHost.h>
+#include <World/Collision/SIRWorldCollision.h>
+
+#include <stdio.h>
+#include <string.h>
+
+typedef struct sirViewportNativeFrameCtx_s
+{
+	sirGLInputState_t input;
+	sirGLSceneNodeVisual_t *pNodes;
+	uint32_t nNodeCount;
+	SIRRuntimeHost *pRuntime;
+} sirViewportNativeFrameCtx_t;
+
+static constexpr uint64_t SIR_NATIVE_FN_INPUT_AXIS_X = 1001;
+static constexpr uint64_t SIR_NATIVE_FN_INPUT_AXIS_Z = 1002;
+static constexpr uint64_t SIR_NATIVE_FN_INPUT_JUMP = 1003;
+static constexpr uint64_t SIR_NATIVE_FN_NODE_GET_X = 1004;
+static constexpr uint64_t SIR_NATIVE_FN_NODE_GET_Y = 1005;
+static constexpr uint64_t SIR_NATIVE_FN_NODE_GET_Z = 1006;
+static constexpr uint64_t SIR_NATIVE_FN_NODE_SET_POS = 1007;
+static constexpr uint64_t SIR_NATIVE_FN_NODE_COUNT = 1008;
+static constexpr uint64_t SIR_NATIVE_FN_WORLD_OVERLAP = 1009;
+static constexpr uint64_t SIR_NATIVE_FN_AUDIO_PLAY_SFX = 1010;
+
+static uint64_t sirPackF32Bits( float fVal ) noexcept
+{
+	uint32_t nBits = 0;
+	memcpy( &nBits, &fVal, sizeof( nBits ) );
+	return ( uint64_t )nBits;
+}
+
+static float sirUnpackF32Bits( uint64_t nBits ) noexcept
+{
+	const uint32_t nLow = ( uint32_t )nBits;
+	float fVal = 0.0f;
+	memcpy( &fVal, &nLow, sizeof( fVal ) );
+	return fVal;
+}
+
+// [ES] Despacha llamadas nativas (SIR_LANG_OP_CALL_NATIVE) desde SIRLangGraphVM hacia teclado, colisiones, audio y nodos 3D.
+// [EN] Dispatches native host calls (SIR_LANG_OP_CALL_NATIVE) from SIRLangGraphVM to keyboard, collision, audio, and 3D nodes.
+static sirLangVMError_t sirViewportInvokeNative( const sirLangVMCall_t& call, sirLangVMValue_t *pOut, void *pUser ) noexcept
+{
+	sirViewportNativeFrameCtx_t *pCtx = ( sirViewportNativeFrameCtx_t * )pUser;
+	if ( pCtx == nullptr || pOut == nullptr ) {
+		return SIR_LANG_VM_INVALID_CAPABILITY;
+	}
+	switch ( call.nFunctionId ) {
+	case SIR_NATIVE_FN_INPUT_AXIS_X:
+		*pOut = { sirPackF32Bits( pCtx->input.fAxisX ), SIR_LANG_VALUE_F32 };
+		return SIR_LANG_VM_OK;
+	case SIR_NATIVE_FN_INPUT_AXIS_Z:
+		*pOut = { sirPackF32Bits( pCtx->input.fAxisZ ), SIR_LANG_VALUE_F32 };
+		return SIR_LANG_VM_OK;
+	case SIR_NATIVE_FN_INPUT_JUMP:
+		*pOut = { pCtx->input.bJump ? 1U : 0U, SIR_LANG_VALUE_BOOL };
+		return SIR_LANG_VM_OK;
+	case SIR_NATIVE_FN_NODE_COUNT:
+		*pOut = { ( uint64_t )pCtx->nNodeCount, SIR_LANG_VALUE_I32 };
+		return SIR_LANG_VM_OK;
+	case SIR_NATIVE_FN_NODE_GET_X:
+	case SIR_NATIVE_FN_NODE_GET_Y:
+	case SIR_NATIVE_FN_NODE_GET_Z: {
+		if ( call.nArgumentCount != 1 ) {
+			return SIR_LANG_VM_INVALID_CALL;
+		}
+		const int32_t iNode = ( int32_t )call.pArguments[0].nBits;
+		float fVal = 0.0f;
+		if ( iNode >= 0 && ( uint32_t )iNode < pCtx->nNodeCount ) {
+			const uint32_t iAxis = call.nFunctionId == SIR_NATIVE_FN_NODE_GET_X ? 0U
+			                       : call.nFunctionId == SIR_NATIVE_FN_NODE_GET_Y ? 1U
+			                                                                      : 2U;
+			fVal = pCtx->pNodes[iNode].fPos[iAxis];
+		}
+		*pOut = { sirPackF32Bits( fVal ), SIR_LANG_VALUE_F32 };
+		return SIR_LANG_VM_OK;
+	}
+	case SIR_NATIVE_FN_NODE_SET_POS: {
+		if ( call.nArgumentCount != 4 ) {
+			return SIR_LANG_VM_INVALID_CALL;
+		}
+		const int32_t iNode = ( int32_t )call.pArguments[0].nBits;
+		bool bUpdated = false;
+		if ( iNode >= 0 && ( uint32_t )iNode < pCtx->nNodeCount ) {
+			pCtx->pNodes[iNode].fPos[0] = sirUnpackF32Bits( call.pArguments[1].nBits );
+			pCtx->pNodes[iNode].fPos[1] = sirUnpackF32Bits( call.pArguments[2].nBits );
+			pCtx->pNodes[iNode].fPos[2] = sirUnpackF32Bits( call.pArguments[3].nBits );
+			bUpdated = true;
+		}
+		*pOut = { bUpdated ? 1U : 0U, SIR_LANG_VALUE_BOOL };
+		return SIR_LANG_VM_OK;
+	}
+	// [ES] Consulta colision AABB 3D entre dos nodos por indice sin asignar memoria en heap.
+	// [EN] Queries 3D AABB overlap between two scene nodes by index with zero heap allocation.
+	case SIR_NATIVE_FN_WORLD_OVERLAP: {
+		if ( call.nArgumentCount != 2 ) {
+			return SIR_LANG_VM_INVALID_CALL;
+		}
+		const int32_t iA = ( int32_t )call.pArguments[0].nBits;
+		const int32_t iB = ( int32_t )call.pArguments[1].nBits;
+		bool bOverlaps = false;
+		if ( iA >= 0 && iB >= 0 && ( uint32_t )iA < pCtx->nNodeCount && ( uint32_t )iB < pCtx->nNodeCount && iA != iB ) {
+			const sirWorldAABB_t boxA = sirWorldMakeCubeAABB( pCtx->pNodes[iA].fPos, pCtx->pNodes[iA].fScale );
+			const sirWorldAABB_t boxB = sirWorldMakeCubeAABB( pCtx->pNodes[iB].fPos, pCtx->pNodes[iB].fScale );
+			bOverlaps = sirWorldAABBOverlaps( boxA, boxB );
+		}
+		*pOut = { bOverlaps ? 1U : 0U, SIR_LANG_VALUE_BOOL };
+		return SIR_LANG_VM_OK;
+	}
+	// [ES] Dispara un efecto de sonido por ID a traves de SIRAudioSystem -> SIROpenALBackend.
+	// [EN] Triggers a sound effect by event ID through SIRAudioSystem -> SIROpenALBackend.
+	case SIR_NATIVE_FN_AUDIO_PLAY_SFX: {
+		if ( call.nArgumentCount != 1 ) {
+			return SIR_LANG_VM_INVALID_CALL;
+		}
+		const int32_t nSfxId = ( int32_t )call.pArguments[0].nBits;
+		bool bPlayed = false;
+		if ( nSfxId > 0 && pCtx->pRuntime != nullptr ) {
+			sirAudioPlayingHandle_t hPlaying = {};
+			const sirAudioEmitterHandle_t hNone = { 0, 0, 0 };
+			const sirAudioResult_t ePlay = pCtx->pRuntime->getAudio().getAudio().playEvent( ( uint64_t )nSfxId, hNone, hPlaying );
+			bPlayed = ePlay == SIR_AUDIO_OK || ePlay == SIR_AUDIO_PENDING;
+		}
+		*pOut = { bPlayed ? 1U : 0U, SIR_LANG_VALUE_BOOL };
+		return SIR_LANG_VM_OK;
+	}
+	default:
+		return SIR_LANG_VM_INVALID_CAPABILITY;
+	}
+}
+
+static bool sirViewportTokenMatches( const sirLangSyntaxTree_t& tree, uint32_t iToken, const char *pszExpected ) noexcept
+{
+	if ( iToken >= tree.nTokenCount || pszExpected == nullptr ) {
+		return false;
+	}
+	const sirLangToken_t& tok = tree.pTokens[iToken];
+	const size_t nLen = strlen( pszExpected );
+	return tok.nLength == nLen && memcmp( tree.source.pBytes + tok.nOffset, pszExpected, nLen ) == 0;
+}
+
+static bool sirViewportEvalF32( const sirLangCIRProgram_t& program, uint64_t nFunctionId, float fArg,
+                                sirViewportNativeFrameCtx_t *pNativeCtx, float *pOut ) noexcept
+{
+	if ( nFunctionId == 0 || pOut == nullptr ) {
+		return false;
+	}
+	const sirLangVMValue_t arg = { sirPackF32Bits( fArg ), SIR_LANG_VALUE_F32 };
+	sirLangVMInvocation_t inv = {};
+	inv.nFunctionId = nFunctionId;
+	inv.pArguments = &arg;
+	inv.nArgumentCount = 1;
+	inv.nFuel = 65536;
+	inv.pInvokeNative = &sirViewportInvokeNative;
+	inv.pUser = pNativeCtx;
+	inv.nExpectedLayoutDigest = program.nLayoutDigest;
+	inv.nExpectedBindingDigest = program.nBindingDigest;
+	const sirLangVMRunResult_t out = SIRLangRunGraphVM( &program, inv );
+	if ( out.eError != SIR_LANG_VM_OK || out.result.eType != SIR_LANG_VALUE_F32 ) {
+		return false;
+	}
+	*pOut = sirUnpackF32Bits( out.result.nBits );
+	return true;
+}
+
+void sirViewportScriptFrame( double dElapsedSeconds, float fDeltaSeconds, const sirGLInputState_t& input,
+                             sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount, void *pUser ) noexcept
+{
+	const sirViewportScriptState_t *pState = ( const sirViewportScriptState_t * )pUser;
+	if ( pState == nullptr || pNodes == nullptr || nNodeCount == 0 ) {
+		return;
+	}
+	sirViewportNativeFrameCtx_t nativeCtx = { input, pNodes, nNodeCount, pState->pRuntime };
+	const sirLangCIRProgram_t& prog = pState->workspace.cir.program;
+	if ( pState->nFnOnUpdate != 0 ) {
+		const sirLangVMValue_t arg = { sirPackF32Bits( fDeltaSeconds ), SIR_LANG_VALUE_F32 };
+		sirLangVMInvocation_t inv = {};
+		inv.nFunctionId = pState->nFnOnUpdate;
+		inv.pArguments = &arg;
+		inv.nArgumentCount = 1;
+		inv.nFuel = 65536;
+		inv.pInvokeNative = &sirViewportInvokeNative;
+		inv.pUser = &nativeCtx;
+		inv.nExpectedLayoutDigest = prog.nLayoutDigest;
+		inv.nExpectedBindingDigest = prog.nBindingDigest;
+		( void )SIRLangRunGraphVM( &prog, inv );
+	}
+	const float fTime = ( float )dElapsedSeconds;
+	float fVal = 0.0f;
+	if ( sirViewportEvalF32( prog, pState->nFnAnimX, fTime, &nativeCtx, &fVal ) ) {
+		pNodes[0].fPos[0] = fVal;
+	}
+	if ( sirViewportEvalF32( prog, pState->nFnAnimY, fTime, &nativeCtx, &fVal ) ) {
+		pNodes[0].fPos[1] = fVal;
+	}
+	if ( sirViewportEvalF32( prog, pState->nFnAnimZ, fTime, &nativeCtx, &fVal ) ) {
+		pNodes[0].fPos[2] = fVal;
+	}
+	if ( sirViewportEvalF32( prog, pState->nFnAnimScale, fTime, &nativeCtx, &fVal ) && fVal > 0.05f && fVal < 10.0f ) {
+		pNodes[0].fScale = fVal;
+	}
+}
+
+bool sirViewportLoadScript( const char *pszScriptPath, sirViewportScriptState_t *pState ) noexcept
+{
+	if ( pszScriptPath == nullptr || pState == nullptr ) {
+		return false;
+	}
+	FILE *pFile = fopen( pszScriptPath, "rb" );
+	if ( pFile == nullptr ) {
+		fprintf( stderr, "SIRViewportScript: cannot open script %s\n", pszScriptPath );
+		return false;
+	}
+	const size_t nRead = fread( pState->szSource, 1, sizeof( pState->szSource ), pFile );
+	const int nExtra = fgetc( pFile );
+	const bool bReadOk = !ferror( pFile ) && nExtra == EOF && nRead > 0;
+	( void )fclose( pFile );
+	if ( !bReadOk ) {
+		fprintf( stderr, "SIRViewportScript: failed reading script %s\n", pszScriptPath );
+		return false;
+	}
+
+	static constexpr sirLangExternalSymbol_t s_szExternalSymbols[] = {
+	    { "input_axis_x", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
+	    { "input_axis_z", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
+	    { "input_jump", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
+	    { "node_get_x", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
+	    { "node_get_y", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
+	    { "node_get_z", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
+	    { "node_set_pos", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
+	    { "node_count", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
+	    { "world_check_overlap", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION },
+	    { "audio_play_sfx", SIR_LANG_SYMBOL_FUNCTION, SIR_LANG_VALUE_FUNCTION } };
+	static constexpr sirLangValueKind_t s_szNodeGetParams[] = { SIR_LANG_VALUE_I32 };
+	static constexpr const char *s_szNodeGetNames[] = { "idx" };
+	static constexpr sirLangValueKind_t s_szNodeSetParams[] = { SIR_LANG_VALUE_I32, SIR_LANG_VALUE_F32, SIR_LANG_VALUE_F32,
+	                                                            SIR_LANG_VALUE_F32 };
+	static constexpr const char *s_szNodeSetNames[] = { "idx", "x", "y", "z" };
+	static constexpr sirLangValueKind_t s_szOverlapParams[] = { SIR_LANG_VALUE_I32, SIR_LANG_VALUE_I32 };
+	static constexpr const char *s_szOverlapNames[] = { "a", "b" };
+	static constexpr sirLangValueKind_t s_szSfxParams[] = { SIR_LANG_VALUE_I32 };
+	static constexpr const char *s_szSfxNames[] = { "id" };
+	static constexpr sirLangExternalSignature_t s_szExternalSigs[] = {
+	    { "input_axis_x", nullptr, nullptr, 0, SIR_LANG_VALUE_F32, SIR_NATIVE_FN_INPUT_AXIS_X, 2001 },
+	    { "input_axis_z", nullptr, nullptr, 0, SIR_LANG_VALUE_F32, SIR_NATIVE_FN_INPUT_AXIS_Z, 2002 },
+	    { "input_jump", nullptr, nullptr, 0, SIR_LANG_VALUE_BOOL, SIR_NATIVE_FN_INPUT_JUMP, 2003 },
+	    { "node_get_x", s_szNodeGetParams, s_szNodeGetNames, 1, SIR_LANG_VALUE_F32, SIR_NATIVE_FN_NODE_GET_X, 2004 },
+	    { "node_get_y", s_szNodeGetParams, s_szNodeGetNames, 1, SIR_LANG_VALUE_F32, SIR_NATIVE_FN_NODE_GET_Y, 2005 },
+	    { "node_get_z", s_szNodeGetParams, s_szNodeGetNames, 1, SIR_LANG_VALUE_F32, SIR_NATIVE_FN_NODE_GET_Z, 2006 },
+	    { "node_set_pos", s_szNodeSetParams, s_szNodeSetNames, 4, SIR_LANG_VALUE_BOOL, SIR_NATIVE_FN_NODE_SET_POS, 2007 },
+	    { "node_count", nullptr, nullptr, 0, SIR_LANG_VALUE_I32, SIR_NATIVE_FN_NODE_COUNT, 2008 },
+	    { "world_check_overlap", s_szOverlapParams, s_szOverlapNames, 2, SIR_LANG_VALUE_BOOL, SIR_NATIVE_FN_WORLD_OVERLAP, 2009 },
+	    { "audio_play_sfx", s_szSfxParams, s_szSfxNames, 1, SIR_LANG_VALUE_BOOL, SIR_NATIVE_FN_AUDIO_PLAY_SFX, 2010 } };
+
+	// [ES] Pre-carga los tipos de parametros de las capacidades nativas al inicio de szParamTypes.
+	// [EN] Pre-populates parameter types for native capabilities at the start of szParamTypes.
+	pState->szParamTypes[0] = SIR_LANG_VALUE_I32;
+	pState->szParamTypes[1] = SIR_LANG_VALUE_I32;
+	pState->szParamTypes[2] = SIR_LANG_VALUE_F32;
+	pState->szParamTypes[3] = SIR_LANG_VALUE_F32;
+	pState->szParamTypes[4] = SIR_LANG_VALUE_F32;
+	pState->szParamTypes[5] = SIR_LANG_VALUE_I32;
+	pState->szParamTypes[6] = SIR_LANG_VALUE_I32;
+	pState->szCapabilities[0] = { SIR_NATIVE_FN_INPUT_AXIS_X, 2001, 1, 0, 0, 0, 0, SIR_LANG_VALUE_F32 };
+	pState->szCapabilities[1] = { SIR_NATIVE_FN_INPUT_AXIS_Z, 2002, 1, 0, 0, 0, 0, SIR_LANG_VALUE_F32 };
+	pState->szCapabilities[2] = { SIR_NATIVE_FN_INPUT_JUMP, 2003, 1, 0, 0, 0, 0, SIR_LANG_VALUE_BOOL };
+	pState->szCapabilities[3] = { SIR_NATIVE_FN_NODE_GET_X, 2004, 1, 0, 0, 0, 1, SIR_LANG_VALUE_F32 };
+	pState->szCapabilities[4] = { SIR_NATIVE_FN_NODE_GET_Y, 2005, 1, 0, 0, 0, 1, SIR_LANG_VALUE_F32 };
+	pState->szCapabilities[5] = { SIR_NATIVE_FN_NODE_GET_Z, 2006, 1, 0, 0, 0, 1, SIR_LANG_VALUE_F32 };
+	pState->szCapabilities[6] = { SIR_NATIVE_FN_NODE_SET_POS, 2007, 1, 0, SIR_LANG_EFFECT_STATE_WRITE, 1, 4, SIR_LANG_VALUE_BOOL };
+	pState->szCapabilities[7] = { SIR_NATIVE_FN_NODE_COUNT, 2008, 1, 0, 0, 0, 0, SIR_LANG_VALUE_I32 };
+	pState->szCapabilities[8] = { SIR_NATIVE_FN_WORLD_OVERLAP, 2009, 1, 0, 0, 5, 2, SIR_LANG_VALUE_BOOL };
+	pState->szCapabilities[9] = { SIR_NATIVE_FN_AUDIO_PLAY_SFX, 2010, 1, 0, SIR_LANG_EFFECT_EMIT, 0, 1, SIR_LANG_VALUE_BOOL };
+
+	sirLangCompileWorkspace_t& ws = pState->workspace;
+	ws.syntax.pTokens = pState->szTokens;
+	ws.syntax.nTokenCapacity = 4096;
+	ws.syntax.pNodes = pState->szNodes;
+	ws.syntax.nNodeCapacity = 4096;
+	ws.syntax.pDiagnostics = pState->szParseDiag;
+	ws.syntax.nDiagnosticCapacity = 64;
+	ws.semantic.pSymbols = pState->szSymbols;
+	ws.semantic.nSymbolCapacity = 4096;
+	ws.semantic.pReferences = pState->szRefs;
+	ws.semantic.nReferenceCapacity = 4096;
+	ws.semantic.pDiagnostics = pState->szSemDiag;
+	ws.semantic.nDiagnosticCapacity = 64;
+	ws.semantic.pExternals = s_szExternalSymbols;
+	ws.semantic.nExternalCount = ( uint32_t )( sizeof( s_szExternalSymbols ) / sizeof( s_szExternalSymbols[0] ) );
+	ws.signatures.pFunctions = pState->szSigs;
+	ws.signatures.nFunctionCapacity = 128;
+	ws.signatures.pParameters = pState->szSigParams;
+	ws.signatures.nParameterCapacity = 512;
+	ws.signatures.pCalls = pState->szCalls;
+	ws.signatures.nCallCapacity = 1024;
+	ws.signatures.pNodeTypes = pState->szNodeTypes;
+	ws.signatures.nNodeTypeCapacity = 4096;
+	ws.signatures.pDiagnostics = pState->szSigDiag;
+	ws.signatures.nDiagnosticCapacity = 64;
+	ws.signatures.pExternals = s_szExternalSigs;
+	ws.signatures.nExternalCount = ( uint32_t )( sizeof( s_szExternalSigs ) / sizeof( s_szExternalSigs[0] ) );
+	ws.hir.pNodes = pState->szHIR;
+	ws.hir.nCapacity = 4096;
+	ws.cir.pFunctions = pState->szCIRFuncs;
+	ws.cir.nFunctionCapacity = 128;
+	ws.cir.pInstructions = pState->szCIRInstrs;
+	ws.cir.nInstructionCapacity = 8192;
+	ws.cir.pParameterTypes = pState->szParamTypes;
+	ws.cir.nParameterTypeCapacity = 512;
+	ws.cir.pCallArguments = pState->szCallArgs;
+	ws.cir.nCallArgumentCapacity = 1024;
+	ws.cir.pCapabilities = pState->szCapabilities;
+	ws.cir.nCapabilityCount = 10;
+	ws.cir.nModuleId = 1;
+	ws.cir.nLayoutDigest = 1;
+	ws.cir.nBindingDigest = 1;
+	ws.effects.pFunctions = pState->szEffects;
+	ws.effects.nCapacity = 128;
+
+	const sirLangSourceView_t source = { pState->szSource, ( uint32_t )nRead };
+	if ( !SIRLangCompileSource( source, &ws ) ) {
+		fprintf( stderr, "SIRViewportScript: script compile failed at phase %u (code %u)\n", ( unsigned )ws.report.ePhase,
+		         ( unsigned )ws.report.nStageResult );
+		return false;
+	}
+	if ( SIRLangVerifyCIR( &ws.cir.program ) != SIR_LANG_VM_OK ) {
+		fputs( "SIRViewportScript: compiled script failed CIR verification\n", stderr );
+		return false;
+	}
+
+	uint64_t nFallbackF32 = 0;
+	for ( uint32_t i = 0; i < ws.cir.program.nFunctionCount; ++i ) {
+		const sirLangCIRFunction_t& fn = ws.cir.program.pFunctions[i];
+		if ( fn.nParameterCount != 1 || ws.cir.program.pParameterTypes[fn.iFirstParameterType] != SIR_LANG_VALUE_F32 ) {
+			continue;
+		}
+		if ( i < ws.signatures.nFunctionCount ) {
+			const sirLangFunctionSignature_t& sig = ws.signatures.pFunctions[i];
+			if ( sirViewportTokenMatches( ws.syntax, sig.iNameToken, "on_update" ) ) {
+				pState->nFnOnUpdate = fn.nFunctionId;
+				pState->eOnUpdateReturn = fn.eReturnType;
+				continue;
+			}
+		}
+		if ( fn.eReturnType != SIR_LANG_VALUE_F32 ) {
+			continue;
+		}
+		if ( nFallbackF32 == 0 ) {
+			nFallbackF32 = fn.nFunctionId;
+		}
+		if ( i < ws.signatures.nFunctionCount ) {
+			const sirLangFunctionSignature_t& sig = ws.signatures.pFunctions[i];
+			if ( sirViewportTokenMatches( ws.syntax, sig.iNameToken, "animate_x" ) ) {
+				pState->nFnAnimX = fn.nFunctionId;
+			} else if ( sirViewportTokenMatches( ws.syntax, sig.iNameToken, "animate_y" ) ) {
+				pState->nFnAnimY = fn.nFunctionId;
+			} else if ( sirViewportTokenMatches( ws.syntax, sig.iNameToken, "animate_z" ) ) {
+				pState->nFnAnimZ = fn.nFunctionId;
+			} else if ( sirViewportTokenMatches( ws.syntax, sig.iNameToken, "animate_scale" ) ) {
+				pState->nFnAnimScale = fn.nFunctionId;
+			}
+		}
+	}
+	if ( pState->nFnOnUpdate == 0 && pState->nFnAnimX == 0 && pState->nFnAnimY == 0 && pState->nFnAnimZ == 0 &&
+	     pState->nFnAnimScale == 0 ) {
+		pState->nFnAnimY = nFallbackF32;
+	}
+	if ( pState->nFnOnUpdate == 0 && pState->nFnAnimX == 0 && pState->nFnAnimY == 0 && pState->nFnAnimZ == 0 &&
+	     pState->nFnAnimScale == 0 ) {
+		fputs( "SIRViewportScript: script has no on_update(f32) or animate_*(f32)->f32 functions\n", stderr );
+		return false;
+	}
+	printf( "SIRViewportScript: bound SIRLang script %s (on_update=%llu x=%llu y=%llu z=%llu scale=%llu)\n", pszScriptPath,
+	        ( unsigned long long )pState->nFnOnUpdate, ( unsigned long long )pState->nFnAnimX, ( unsigned long long )pState->nFnAnimY,
+	        ( unsigned long long )pState->nFnAnimZ, ( unsigned long long )pState->nFnAnimScale );
+	return true;
+}

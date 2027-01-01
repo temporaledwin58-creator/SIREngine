@@ -15,6 +15,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 
 #include <SIRGLWindow.h>
 #include <SIRRuntimeHost.h>
+#include <Editor/Scene/SIREditorPlaySnapshot.h>
 #include <Editor/Scene/SIREditorTransformHistory.h>
 #include <World/Collision/SIRWorldCollision.h>
 
@@ -546,7 +547,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	const bool bUseVAO = bUseGLSL330 && bSupportsVAO;
 	printf( "%s OpenGL viewport active: %s (%s | %s)\n", pszWindowPrefix, pszRendererStr, pszVersionStr,
 	        bUseGLSL330 ? "GLSL 330 + VAO" : "GL 2.1 / GLSL 120" );
-	puts( "Controls: Click = select | Drag/WASD/Arrows = orbit | Scroll/Q,E = zoom | Tab/N/P = cycle | I/J/K/L/U/O = move | Ctrl+Z/Y = undo/redo | Ctrl+S/F5 = save | G = grid | Space = pause | R = reset | Esc = quit" );
+	puts( "Controls: Click = select | Drag/WASD/Arrows = orbit | Scroll/Q,E = zoom | Tab/N/P = cycle | I/J/K/L/U/O = move | Ctrl+Z/Y = undo/redo | F6 = play/stop | Ctrl+S/F5 = save | G = grid | Space = pause | R = reset | Esc = quit" );
 
 	auto updateTitle = [&]( uint32_t iSelected, const char *pszStatus ) {
 		char szTitle[256] = {};
@@ -743,6 +744,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	int iLastMouseY = 0;
 	uint32_t iSelected = 0;
 	float fSpin = 0.0f;
+	float fSavedSpin = 0.0f;
 	float fSaveFlashTimer = 0.0f;
 	bool bSaveFlashOk = true;
 	bool bKeyLeft = false;
@@ -751,7 +753,12 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	bool bKeyDown = false;
 	bool bKeyJump = false;
 	const bool bHasScriptFrame = pCallbacks != nullptr && pCallbacks->pfnOnFrame != nullptr;
+	const bool bAllowPlayToggle = pCallbacks != nullptr && pCallbacks->bAllowPlayToggle;
 	SIREditorTransformHistory transformHistory;
+	SIREditorPlaySnapshot playSnapshot;
+	auto isScriptInputActive = [&]( void ) noexcept -> bool {
+		return bHasScriptFrame && ( !bAllowPlayToggle || playSnapshot.isPlaying() );
+	};
 
 	bool bRunning = true;
 	const double dStart = sirMonotonicSeconds();
@@ -851,13 +858,46 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				}
 				if ( key == XK_Escape ) {
 					bRunning = false;
+				} else if ( key == XK_F6 && bAllowPlayToggle ) {
+					// [ES] Alterna modo Play/Stop en SIREditor: captura posiciones y rotacion al iniciar y las restaura al detener.
+					// [EN] Toggles Play/Stop mode in SIREditor: captures positions and spin on Play and restores both on Stop.
+					float szScratchPos[SIR_EDITOR_PLAY_SNAPSHOT_MAX_NODES][3] = {};
+					const uint32_t nCap =
+					    nNodeCount < SIR_EDITOR_PLAY_SNAPSHOT_MAX_NODES ? nNodeCount : SIR_EDITOR_PLAY_SNAPSHOT_MAX_NODES;
+					if ( !playSnapshot.isPlaying() ) {
+						for ( uint32_t iNode = 0u; iNode < nCap; ++iNode ) {
+							memcpy( szScratchPos[iNode], pNodes[iNode].fPos, sizeof( szScratchPos[iNode] ) );
+						}
+						( void )playSnapshot.beginPlay( szScratchPos, nCap );
+						fSavedSpin = fSpin;
+						bPaused = false;
+						updateTitle( iSelected, "[PLAYING] " );
+						printf( "SIREditor: Play mode started (F6) - captured %u node(s)\n", nCap );
+						fflush( stdout );
+					} else {
+						( void )playSnapshot.stopAndRestore( szScratchPos, nCap );
+						for ( uint32_t iNode = 0u; iNode < nCap; ++iNode ) {
+							memcpy( pNodes[iNode].fPos, szScratchPos[iNode], sizeof( szScratchPos[iNode] ) );
+						}
+						fSpin = fSavedSpin;
+						bKeyLeft = bKeyRight = bKeyUp = bKeyDown = bKeyJump = false;
+						bPaused = true;
+						updateTitle( iSelected, "[STOPPED] " );
+						printf( "SIREditor: Play mode stopped (F6) - restored %u node(s)\n", nCap );
+						fflush( stdout );
+					}
 				} else if ( ( ( bCtrl && ( key == XK_s || key == XK_S ) ) || key == XK_F5 ) && pCallbacks != nullptr &&
 				            pCallbacks->pfnOnSave != nullptr ) {
-					const bool bSaved = pCallbacks->pfnOnSave( pNodes, nNodeCount, pCallbacks->pUser );
-					fSaveFlashTimer = 0.35f;
-					bSaveFlashOk = bSaved;
-					updateTitle( iSelected, bSaved ? "[SAVED] " : "[SAVE FAILED] " );
-				} else if ( bCtrl && ( key == XK_y || key == XK_Y || ( bShift && ( key == XK_z || key == XK_Z ) ) ) ) {
+					if ( playSnapshot.isPlaying() ) {
+						updateTitle( iSelected, "[STOP PLAY TO SAVE] " );
+					} else {
+						const bool bSaved = pCallbacks->pfnOnSave( pNodes, nNodeCount, pCallbacks->pUser );
+						fSaveFlashTimer = 0.35f;
+						bSaveFlashOk = bSaved;
+						updateTitle( iSelected, bSaved ? "[SAVED] " : "[SAVE FAILED] " );
+					}
+				} else if ( !playSnapshot.isPlaying() && bCtrl &&
+				            ( key == XK_y || key == XK_Y || ( bShift && ( key == XK_z || key == XK_Z ) ) ) ) {
 					// [ES] Rehacer la ultima transformacion deshecha (Ctrl+Y o Ctrl+Shift+Z).
 					// [EN] Redo the last undone node transform (Ctrl+Y or Ctrl+Shift+Z).
 					sirEditorTransformEdit_t edit = {};
@@ -866,7 +906,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 						iSelected = edit.nNodeIndex;
 						updateTitle( iSelected, "[REDO] " );
 					}
-				} else if ( bCtrl && ( key == XK_z || key == XK_Z ) ) {
+				} else if ( !playSnapshot.isPlaying() && bCtrl && ( key == XK_z || key == XK_Z ) ) {
 					// [ES] Deshacer la ultima transformacion de nodo (Ctrl+Z).
 					// [EN] Undo the last node transform (Ctrl+Z).
 					sirEditorTransformEdit_t edit = {};
@@ -875,19 +915,19 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 						iSelected = edit.nNodeIndex;
 						updateTitle( iSelected, "[UNDO] " );
 					}
-				} else if ( !bHasScriptFrame && ( key == XK_a || key == XK_A || key == XK_Left ) ) {
+				} else if ( !isScriptInputActive() && ( key == XK_a || key == XK_A || key == XK_Left ) ) {
 					fCamYaw -= 0.14f;
-				} else if ( !bHasScriptFrame && ( key == XK_d || key == XK_D || key == XK_Right ) ) {
+				} else if ( !isScriptInputActive() && ( key == XK_d || key == XK_D || key == XK_Right ) ) {
 					fCamYaw += 0.14f;
-				} else if ( !bHasScriptFrame && ( key == XK_w || key == XK_W || key == XK_Up ) ) {
+				} else if ( !isScriptInputActive() && ( key == XK_w || key == XK_W || key == XK_Up ) ) {
 					fCamPitch = fCamPitch < 1.35f ? fCamPitch + 0.10f : 1.35f;
-				} else if ( !bHasScriptFrame && ( key == XK_s || key == XK_S || key == XK_Down ) ) {
+				} else if ( !isScriptInputActive() && ( key == XK_s || key == XK_S || key == XK_Down ) ) {
 					fCamPitch = fCamPitch > -1.35f ? fCamPitch - 0.10f : -1.35f;
 				} else if ( key == XK_q || key == XK_Q ) {
 					fCamDist = fCamDist > 1.8f ? fCamDist - 0.45f : 1.8f;
 				} else if ( key == XK_e || key == XK_E ) {
 					fCamDist = fCamDist < 24.0f ? fCamDist + 0.45f : 24.0f;
-				} else if ( !bHasScriptFrame && key == XK_space ) {
+				} else if ( !isScriptInputActive() && key == XK_space ) {
 					bPaused = !bPaused;
 				} else if ( key == XK_g || key == XK_G ) {
 					bShowGrid = !bShowGrid;
@@ -897,7 +937,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				} else if ( ( key == XK_p || key == XK_P ) && nNodeCount > 0 ) {
 					iSelected = ( iSelected + nNodeCount - 1 ) % nNodeCount;
 					updateTitle( iSelected, nullptr );
-				} else if ( nNodeCount > 0 && iSelected < nNodeCount &&
+				} else if ( !playSnapshot.isPlaying() && nNodeCount > 0 && iSelected < nNodeCount &&
 				            ( key == XK_i || key == XK_I || key == XK_k || key == XK_K || key == XK_j || key == XK_J ||
 				              key == XK_l || key == XK_L || key == XK_u || key == XK_U || key == XK_o || key == XK_O ) ) {
 					const float fStep = 0.25f;
@@ -936,7 +976,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 		const float fDelta = ( float )dRawDelta;
 		if ( !bPaused ) {
 			fSpin += fDelta * 0.75f;
-			if ( bHasScriptFrame ) {
+			if ( isScriptInputActive() ) {
 				const sirGLInputState_t inputState = { ( bKeyRight ? 1.0f : 0.0f ) - ( bKeyLeft ? 1.0f : 0.0f ),
 				                                       ( bKeyDown ? 1.0f : 0.0f ) - ( bKeyUp ? 1.0f : 0.0f ), bKeyJump };
 				pCallbacks->pfnOnFrame( dNow - dStart, fDelta, inputState, pNodes, nNodeCount, pCallbacks->pUser );

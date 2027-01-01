@@ -9,6 +9,7 @@ add_library(SIREditorAuthoring STATIC
     Scene/SIREditorScalarBinding.cpp
     Scene/SIREditorResourceReferences.cpp
     Scene/SIREditorFileSave.cpp
+    Scene/SIREditorPlaySnapshot.cpp
     Scene/SIREditorTransformHistory.cpp
     Widgets/SIREditorVirtualList.cpp
     Widgets/SIREditorHierarchyModel.cpp
@@ -19,9 +20,9 @@ target_include_directories(SIREditorAuthoring PUBLIC "${PROJECT_SOURCE_DIR}/Sour
 target_link_libraries(SIREditorAuthoring PUBLIC SIR::Core)
 sir_configure_owned_target(SIREditorAuthoring)
 
-# Native SIREditor process with integrated 3D OpenGL scene viewport.
-add_executable(SIREditor Main.cpp ../SIRGLWindow.cpp ../SIRRuntimeHost.cpp)
-target_link_libraries(SIREditor PRIVATE SIR::EditorAuthoring SIR::MeshCache SIR::UI SIR::Audio SIR::Graphics SIR::Resources SIR::World)
+# Native SIREditor process with integrated 3D OpenGL scene viewport and F6 Play/Stop script preview.
+add_executable(SIREditor Main.cpp ../SIRGLWindow.cpp ../SIRRuntimeHost.cpp ../SIRViewportScriptRunner.cpp)
+target_link_libraries(SIREditor PRIVATE SIR::EditorAuthoring SIR::MeshCache SIR::Scripting SIR::UI SIR::Audio SIR::Graphics SIR::Resources SIR::World)
 if(UNIX AND NOT APPLE)
     find_package(OpenGL QUIET)
     find_package(X11 QUIET)

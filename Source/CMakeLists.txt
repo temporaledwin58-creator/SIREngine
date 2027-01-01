@@ -11,7 +11,7 @@ add_subdirectory(Editor)
 add_subdirectory(Audio)
 add_subdirectory(Scripting)
 
-add_executable(SIREngine Main.cpp SIRRuntimeHost.cpp SIRGLWindow.cpp)
+add_executable(SIREngine Main.cpp SIRRuntimeHost.cpp SIRGLWindow.cpp SIRViewportScriptRunner.cpp)
 target_link_libraries(SIREngine PRIVATE
     SIR::Core
     SIR::Resources

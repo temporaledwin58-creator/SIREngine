@@ -17,6 +17,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 #include <Editor/Scene/SIREditorFileSave.h>
 #include <Mesh/SIRSceneMeshBank.h>
 #include <SIRGLWindow.h>
+#include <SIRViewportScriptRunner.h>
 
 #include <Core/Memory/SIRMemoryManager.h>
 #include <Core/Memory/SIRMemorySegment.h>
@@ -28,7 +29,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 static void sirEditorPrintHelp( void ) noexcept
 {
 	puts( "Usage: SIREditor --inspect-scene <path.tscn>" );
-	puts( "       SIREditor --view-scene <path.tscn>" );
+	puts( "       SIREditor --view-scene <path.tscn> [--script <path.sir>]" );
 	puts( "       SIREditor --version" );
 	puts( "       SIREditor --help" );
 	puts( "Inspect or preview the native SIREngine scene intake without altering the source file." );
@@ -79,7 +80,19 @@ typedef struct sirEditorViewportSaveContext_s
 	const char *pszPath;
 	const char *pszSource;
 	size_t nSourceBytes;
+	sirViewportScriptState_t *pScript;
 } sirEditorViewportSaveContext_t;
+
+// [ES] Reenvia el tick de script SIRLang durante el modo Play (F6) en SIREditor --view-scene.
+// [EN] Forwards the SIRLang script tick during Play mode (F6) inside SIREditor --view-scene.
+static void sirEditorScriptFrame( double dElapsedSeconds, float fDeltaSeconds, const sirGLInputState_t& input,
+                                  sirGLSceneNodeVisual_t *pNodes, uint32_t nNodeCount, void *pUser ) noexcept
+{
+	const sirEditorViewportSaveContext_t *pCtx = ( const sirEditorViewportSaveContext_t * )pUser;
+	if ( pCtx != nullptr && pCtx->pScript != nullptr ) {
+		sirViewportScriptFrame( dElapsedSeconds, fDeltaSeconds, input, pNodes, nNodeCount, pCtx->pScript );
+	}
+}
 
 // [ES] Restaura las posiciones 3D guardadas (# sir_viewport_pos = Vector3(...)) al abrir una escena .tscn en SIREditor.
 // [EN] Restores saved 3D positions (# sir_viewport_pos = Vector3(...)) when opening a .tscn scene in SIREditor.
@@ -225,7 +238,7 @@ static bool sirEditorSaveViewportScene( const sirGLSceneNodeVisual_t *pNodes, ui
 	return false;
 }
 
-static int sirEditorInspectScene( const char *pszPath, bool bOpenViewport ) noexcept
+static int sirEditorInspectScene( const char *pszPath, bool bOpenViewport, const char *pszScriptPath ) noexcept
 {
 	constexpr uint64_t N_MIB = UINT64_C( 1024 ) * 1024;
 	SIRMemoryManager memory;
@@ -329,15 +342,31 @@ static int sirEditorInspectScene( const char *pszPath, bool bOpenViewport ) noex
 	if ( nNodeMeshSlots > 0u ) {
 		printf( "SIREditor: loaded %u unique per-node OBJ mesh(es) from %s\n", nNodeMeshSlots, pszPath );
 	}
-	sirEditorViewportSaveContext_t saveCtx = { pszPath, pszSource, workspace.getSourceBytes() };
+	sirViewportScriptState_t *pScript = nullptr;
+	if ( pszScriptPath != nullptr ) {
+		pScript = ( sirViewportScriptState_t * )calloc( 1, sizeof( sirViewportScriptState_t ) );
+		if ( pScript == nullptr ) {
+			fputs( "SIREditor: out of memory for Play-mode script host\n", stderr );
+			return 1;
+		}
+		if ( !sirViewportLoadScript( pszScriptPath, pScript ) ) {
+			free( pScript );
+			return 2;
+		}
+	}
+	sirEditorViewportSaveContext_t saveCtx = { pszPath, pszSource, workspace.getSourceBytes(), pScript };
 	sirGLViewportCallbacks_t callbacks = {};
 	callbacks.pfnOnSave = sirEditorSaveViewportScene;
+	callbacks.pfnOnFrame = pScript != nullptr ? sirEditorScriptFrame : nullptr;
 	callbacks.pUser = &saveCtx;
 	callbacks.pNodeMeshSlots = nNodeMeshSlots > 0u ? szMeshSlots : nullptr;
 	callbacks.nNodeMeshSlotCount = nNodeMeshSlots;
+	callbacks.bAllowPlayToggle = true;
 	char szTitle[160] = {};
 	snprintf( szTitle, sizeof( szTitle ), "SIREditor %s (%u nodes)", SIR_VERSION, index.nNodeCount );
-	return sirRunOpenGLSceneViewport( szTitle, szVisuals, nVisualCount, &callbacks );
+	const int nResult = sirRunOpenGLSceneViewport( szTitle, szVisuals, nVisualCount, &callbacks );
+	free( pScript );
+	return nResult;
 }
 
 int main( int nArgs, char **pszArgs )
@@ -351,10 +380,19 @@ int main( int nArgs, char **pszArgs )
 		return 0;
 	}
 	if ( nArgs == 3 && strcmp( pszArgs[1], "--inspect-scene" ) == 0 ) {
-		return sirEditorInspectScene( pszArgs[2], false );
+		return sirEditorInspectScene( pszArgs[2], false, nullptr );
 	}
-	if ( nArgs == 3 && strcmp( pszArgs[1], "--view-scene" ) == 0 ) {
-		return sirEditorInspectScene( pszArgs[2], true );
+	if ( nArgs >= 3 && strcmp( pszArgs[1], "--view-scene" ) == 0 ) {
+		const char *pszScriptPath = nullptr;
+		for ( int i = 3; i < nArgs; ++i ) {
+			if ( strcmp( pszArgs[i], "--script" ) == 0 && i + 1 < nArgs ) {
+				pszScriptPath = pszArgs[++i];
+			} else {
+				sirEditorPrintHelp();
+				return 2;
+			}
+		}
+		return sirEditorInspectScene( pszArgs[2], true, pszScriptPath );
 	}
 	sirEditorPrintHelp();
 	return 2;

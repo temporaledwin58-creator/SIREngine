@@ -118,6 +118,13 @@ target_link_libraries(SIREditorTransformHistoryTests PRIVATE SIR::EditorAuthorin
 add_test(NAME editor.scene.transform-history COMMAND SIREditorTransformHistoryTests)
 sir_configure_owned_target(SIREditorTransformHistoryTests)
 
+# [ES] Test unitario del snapshot Play/Stop (F6) sin heap del editor (Modulo 5.3).
+# [EN] Unit test for the zero-heap editor Play/Stop (F6) snapshot (Milestone 5.3).
+add_executable(SIREditorPlaySnapshotTests SIREditorPlaySnapshotTests.cpp)
+target_link_libraries(SIREditorPlaySnapshotTests PRIVATE SIR::EditorAuthoring)
+add_test(NAME editor.scene.play-snapshot COMMAND SIREditorPlaySnapshotTests)
+sir_configure_owned_target(SIREditorPlaySnapshotTests)
+
 # Source-format scalar edit preservation and fail-closed writer.
 add_executable(SIREditorTextWriterTests SIREditorTextWriterTests.cpp)
 target_link_libraries(SIREditorTextWriterTests PRIVATE SIR::EditorAuthoring)
