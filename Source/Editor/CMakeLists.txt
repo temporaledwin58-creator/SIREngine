@@ -21,7 +21,7 @@ sir_configure_owned_target(SIREditorAuthoring)
 
 # Native SIREditor process with integrated 3D OpenGL scene viewport.
 add_executable(SIREditor Main.cpp ../SIRGLWindow.cpp ../SIRRuntimeHost.cpp)
-target_link_libraries(SIREditor PRIVATE SIR::EditorAuthoring SIR::UI SIR::Audio SIR::Graphics SIR::Resources SIR::World)
+target_link_libraries(SIREditor PRIVATE SIR::EditorAuthoring SIR::MeshCache SIR::UI SIR::Audio SIR::Graphics SIR::Resources SIR::World)
 if(UNIX AND NOT APPLE)
     find_package(OpenGL QUIET)
     find_package(X11 QUIET)

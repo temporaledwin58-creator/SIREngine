@@ -15,6 +15,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 
 #include <Editor/Host/SIREditorSceneWorkspace.h>
 #include <Editor/Scene/SIREditorFileSave.h>
+#include <Mesh/SIRSceneMeshBank.h>
 #include <SIRGLWindow.h>
 
 #include <Core/Memory/SIRMemoryManager.h>
@@ -311,8 +312,29 @@ static int sirEditorInspectScene( const char *pszPath, bool bOpenViewport ) noex
 		szVisuals[iNode].szName[nCopy] = '\0';
 	}
 	sirEditorParseSavedViewportPositions( pszSource, workspace.getSourceBytes(), szVisuals, nVisualCount );
+	// [ES] Carga mallas .obj por nodo (# sir_viewport_mesh = ...) deduplicadas para el viewport del editor.
+	// [EN] Loads deduplicated per-node .obj meshes (# sir_viewport_mesh = ...) for the editor viewport.
+	SIRSceneMeshBank meshBank;
+	uint32_t szNodeMeshIndices[64] = {};
+	const uint32_t nNodeMeshSlots =
+	    meshBank.loadFromScene( pszPath, pszSource, workspace.getSourceBytes(), szNodeMeshIndices, nVisualCount );
+	sirGLMeshSlot_t szMeshSlots[SIR_GL_MAX_NODE_MESH_SLOTS] = {};
+	for ( uint32_t iNode = 0; iNode < nVisualCount; ++iNode ) {
+		szVisuals[iNode].nMeshIndex = szNodeMeshIndices[iNode];
+	}
+	for ( uint32_t iSlot = 0; iSlot < nNodeMeshSlots && iSlot < SIR_GL_MAX_NODE_MESH_SLOTS; ++iSlot ) {
+		szMeshSlots[iSlot].pVertices = meshBank.getSlotVertices( iSlot );
+		szMeshSlots[iSlot].nVertexCount = meshBank.getSlotVertexCount( iSlot );
+	}
+	if ( nNodeMeshSlots > 0u ) {
+		printf( "SIREditor: loaded %u unique per-node OBJ mesh(es) from %s\n", nNodeMeshSlots, pszPath );
+	}
 	sirEditorViewportSaveContext_t saveCtx = { pszPath, pszSource, workspace.getSourceBytes() };
-	const sirGLViewportCallbacks_t callbacks = { sirEditorSaveViewportScene, nullptr, &saveCtx };
+	sirGLViewportCallbacks_t callbacks = {};
+	callbacks.pfnOnSave = sirEditorSaveViewportScene;
+	callbacks.pUser = &saveCtx;
+	callbacks.pNodeMeshSlots = nNodeMeshSlots > 0u ? szMeshSlots : nullptr;
+	callbacks.nNodeMeshSlotCount = nNodeMeshSlots;
 	char szTitle[160] = {};
 	snprintf( szTitle, sizeof( szTitle ), "SIREditor %s (%u nodes)", SIR_VERSION, index.nNodeCount );
 	return sirRunOpenGLSceneViewport( szTitle, szVisuals, nVisualCount, &callbacks );

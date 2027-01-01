@@ -27,8 +27,8 @@ of merchantability, fitness for a particular purpose and noninfringement.
 class SIRApplication;
 class SIRRuntimeHost;
 
-// [ES] Representacion visual 3D de un nodo de escena (posicion, escala, color, indice de padre y nombre).
-// [EN] 3D visual representation of a scene node (position, scale, color, parent index, and name).
+// [ES] Representacion visual 3D de un nodo de escena (posicion, escala, color, padre, nombre y slot de malla opcional).
+// [EN] 3D visual representation of a scene node (position, scale, color, parent, name, and optional mesh slot).
 typedef struct sirGLSceneNodeVisual_s
 {
 	float fPos[3];
@@ -36,7 +36,20 @@ typedef struct sirGLSceneNodeVisual_s
 	float fColor[3];
 	uint32_t nParentIndex; // [ES] UINT32_MAX para nodo raiz sin padre / [EN] UINT32_MAX for root / no parent
 	char szName[64];
+	uint32_t nMeshIndex; // [ES] 0 = malla base/cubo; 1..N = slot en pNodeMeshSlots / [EN] 0 = default/cube; 1..N = pNodeMeshSlots entry
 } sirGLSceneNodeVisual_t;
+
+// [ES] Maximo de mallas .obj unicas simultaneas por escena en el viewport (disciplina UMA 512 MB).
+// [EN] Maximum unique .obj meshes per scene in the viewport (512 MB UMA discipline).
+static constexpr uint32_t SIR_GL_MAX_NODE_MESH_SLOTS = 16u;
+
+// [ES] Slot de malla triangulada de 11 floats/vertice (pos, normal, color, uv) para renderizado por nodo.
+// [EN] Triangulated mesh slot at 11 floats/vertex (pos, normal, color, uv) for per-node rendering.
+typedef struct sirGLMeshSlot_s
+{
+	const float *pVertices;
+	uint32_t nVertexCount;
+} sirGLMeshSlot_t;
 
 // [ES] Instantanea de entrada de teclado en tiempo real pasada a scripts SIRLang cada frame.
 // [EN] Real-time keyboard input snapshot passed to SIRLang scripts on each frame.
@@ -67,6 +80,10 @@ typedef struct sirGLViewportCallbacks_s
 	const uint8_t *pTextureRGBA8;
 	uint32_t nTextureWidth;
 	uint32_t nTextureHeight;
+	// [ES] Tabla opcional de mallas .obj por nodo (referenciadas por sirGLSceneNodeVisual_t::nMeshIndex 1..N).
+	// [EN] Optional per-node .obj mesh table (referenced by sirGLSceneNodeVisual_t::nMeshIndex 1..N).
+	const sirGLMeshSlot_t *pNodeMeshSlots;
+	uint32_t nNodeMeshSlotCount;
 } sirGLViewportCallbacks_t;
 
 // [ES] Abre el viewport OpenGL (2.1..4.6) con un cubo por defecto y el runtime integrado.

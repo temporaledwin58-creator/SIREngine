@@ -1,7 +1,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/../../Build/CMake/SIRBuildTreeGuard.cmake")
-# [ES] Geometria compartida CPU-only, cargador Wavefront .obj y cargador de texturas 2D (.bmp/.tga) acotados en memoria.
-# [EN] Independent CPU-only shared-geometry foundation, memory-bounded Wavefront .obj loader, and 2D texture loader (.bmp/.tga).
-add_library(SIRMeshCache STATIC SIRMeshCache.cpp SIRObjMeshLoader.cpp SIRTextureLoader.cpp)
+# [ES] Geometria compartida CPU-only, cargador Wavefront .obj, banco de mallas por escena y cargador de texturas 2D (.bmp/.tga).
+# [EN] Independent CPU-only shared-geometry foundation, Wavefront .obj loader, per-scene mesh bank, and 2D texture loader (.bmp/.tga).
+add_library(SIRMeshCache STATIC SIRMeshCache.cpp SIRObjMeshLoader.cpp SIRSceneMeshBank.cpp SIRTextureLoader.cpp)
 add_library(SIR::MeshCache ALIAS SIRMeshCache)
 target_include_directories(SIRMeshCache PUBLIC
     "${PROJECT_SOURCE_DIR}/Source"

@@ -628,6 +628,10 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	GLuint hCubeVAO = 0, hCubeVBO = 0;
 	GLuint hGridVAO = 0, hGridVBO = 0;
 	GLuint hLinkVAO = 0, hLinkVBO = 0;
+	GLuint szSlotVAO[SIR_GL_MAX_NODE_MESH_SLOTS] = {};
+	GLuint szSlotVBO[SIR_GL_MAX_NODE_MESH_SLOTS] = {};
+	uint32_t szSlotVertCount[SIR_GL_MAX_NODE_MESH_SLOTS] = {};
+	uint32_t nUploadedSlots = 0;
 	GLuint hTexture = 0;
 	GLint iUniformModel = -1, iUniformViewProj = -1, iUniformTint = -1, iUniformUnlit = -1;
 	GLint iUniformHasTexture = -1, iUniformTexture = -1;
@@ -690,6 +694,21 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			setupMeshVAO( &hCubeVAO, &hCubeVBO, pNodeMeshVerts, nNodeMeshBytes, SIR_GL_STATIC_DRAW );
 			setupMeshVAO( &hGridVAO, &hGridVBO, szGridVertices, sizeof( szGridVertices ), SIR_GL_STATIC_DRAW );
 			setupMeshVAO( &hLinkVAO, &hLinkVBO, nullptr, 68 * 2 * SIR_GL_VERTEX_FLOATS * sizeof( float ), SIR_GL_DYNAMIC_DRAW );
+
+			// [ES] Sube a GPU los slots de mallas .obj por nodo (acotados a SIR_GL_MAX_NODE_MESH_SLOTS).
+			// [EN] Uploads per-node .obj mesh slots to the GPU (bounded by SIR_GL_MAX_NODE_MESH_SLOTS).
+			if ( pCallbacks != nullptr && pCallbacks->pNodeMeshSlots != nullptr && pCallbacks->nNodeMeshSlotCount > 0 ) {
+				nUploadedSlots = pCallbacks->nNodeMeshSlotCount < SIR_GL_MAX_NODE_MESH_SLOTS ? pCallbacks->nNodeMeshSlotCount
+				                                                                             : SIR_GL_MAX_NODE_MESH_SLOTS;
+				for ( uint32_t iSlot = 0; iSlot < nUploadedSlots; ++iSlot ) {
+					const sirGLMeshSlot_t& slot = pCallbacks->pNodeMeshSlots[iSlot];
+					if ( slot.pVertices != nullptr && slot.nVertexCount >= 3u ) {
+						const size_t nSlotBytes = ( size_t )slot.nVertexCount * SIR_GL_VERTEX_FLOATS * sizeof( float );
+						setupMeshVAO( &szSlotVAO[iSlot], &szSlotVBO[iSlot], slot.pVertices, nSlotBytes, SIR_GL_STATIC_DRAW );
+						szSlotVertCount[iSlot] = slot.nVertexCount;
+					}
+				}
+			}
 
 			// [ES] Carga opcional de textura 2D RGBA8 en GPU (compatible con OpenGL 2.1..4.6 sin extensiones).
 			// [EN] Optional GPU upload of an RGBA8 2D texture (OpenGL 2.1..4.6 compatible, no extensions required).
@@ -993,7 +1012,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				glDrawArrays( GL_LINES, 0, ( GLsizei )nLinkVerts );
 			}
 
-			// 3. Draw lit 3D scene nodes (selected node highlighted, with optional 2D texture)
+			// 3. Draw lit 3D scene nodes (selected node highlighted, with optional per-node mesh and 2D texture)
 			gl.glUniform1i( iUniformUnlit, 0 );
 			if ( hTexture != 0 ) {
 				if ( gl.glActiveTexture != nullptr ) {
@@ -1005,7 +1024,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			} else {
 				gl.glUniform1i( iUniformHasTexture, 0 );
 			}
-			bindMeshAttribs( hCubeVAO, hCubeVBO );
+			uint32_t iBoundMeshIndex = UINT32_MAX;
 			for ( uint32_t iNode = 0; iNode < nNodeCount; ++iNode ) {
 				const sirGLSceneNodeVisual_t& node = pNodes[iNode];
 				const bool bIsSelected = nNodeCount > 1 && iNode == iSelected;
@@ -1018,7 +1037,19 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				} else {
 					gl.glUniform3f( iUniformTint, node.fColor[0], node.fColor[1], node.fColor[2] );
 				}
-				glDrawArrays( GL_TRIANGLES, 0, ( GLsizei )nNodeMeshVertCount );
+				const bool bUseSlot =
+				    node.nMeshIndex > 0u && node.nMeshIndex <= nUploadedSlots && szSlotVBO[node.nMeshIndex - 1u] != 0;
+				const uint32_t iActiveMesh = bUseSlot ? node.nMeshIndex : 0u;
+				if ( iActiveMesh != iBoundMeshIndex ) {
+					if ( bUseSlot ) {
+						bindMeshAttribs( szSlotVAO[node.nMeshIndex - 1u], szSlotVBO[node.nMeshIndex - 1u] );
+					} else {
+						bindMeshAttribs( hCubeVAO, hCubeVBO );
+					}
+					iBoundMeshIndex = iActiveMesh;
+				}
+				glDrawArrays( GL_TRIANGLES, 0,
+				              ( GLsizei )( bUseSlot ? szSlotVertCount[node.nMeshIndex - 1u] : nNodeMeshVertCount ) );
 			}
 			if ( hTexture != 0 ) {
 				glBindTexture( GL_TEXTURE_2D, 0 );
@@ -1037,6 +1068,14 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 		glDeleteTextures( 1, &hTexture );
 	}
 	if ( bHasPipeline ) {
+		for ( uint32_t iSlot = 0; iSlot < nUploadedSlots; ++iSlot ) {
+			if ( szSlotVBO[iSlot] != 0 ) {
+				gl.glDeleteBuffers( 1, &szSlotVBO[iSlot] );
+			}
+			if ( szSlotVAO[iSlot] != 0 ) {
+				gl.glDeleteVertexArrays( 1, &szSlotVAO[iSlot] );
+			}
+		}
 		if ( hLinkVBO != 0 ) {
 			gl.glDeleteBuffers( 1, &hLinkVBO );
 		}

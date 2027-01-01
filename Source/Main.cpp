@@ -7,6 +7,7 @@
 #include <Core/Platform/Input/SIRInputService.h>
 #include <Editor/Host/SIREditorSceneWorkspace.h>
 #include <Mesh/SIRObjMeshLoader.h>
+#include <Mesh/SIRSceneMeshBank.h>
 #include <Mesh/SIRTextureLoader.h>
 #include <Scripting/Language/SIRLangSourceCompiler.h>
 #include <Scripting/Language/SIRLangGraphVM.h>
@@ -764,6 +765,24 @@ static int sirRunSceneFile( const char *pszScenePath, const char *pszScriptPath,
 		iPos = iEnd < nSourceBytes ? iEnd + 1 : nSourceBytes;
 	}
 
+	// [ES] Carga opcional de mallas .obj por nodo declaradas con '# sir_viewport_mesh = <ruta.obj>' en el .tscn.
+	// [EN] Optional per-node .obj meshes declared via '# sir_viewport_mesh = <path.obj>' inside the .tscn.
+	SIRSceneMeshBank meshBank;
+	uint32_t szNodeMeshIndices[64] = {};
+	const uint32_t nNodeMeshSlots =
+	    meshBank.loadFromScene( pszScenePath, pszSource, nSourceBytes, szNodeMeshIndices, nVisualCount );
+	sirGLMeshSlot_t szMeshSlots[SIR_GL_MAX_NODE_MESH_SLOTS] = {};
+	for ( uint32_t iNode = 0; iNode < nVisualCount; ++iNode ) {
+		szVisuals[iNode].nMeshIndex = szNodeMeshIndices[iNode];
+	}
+	for ( uint32_t iSlot = 0; iSlot < nNodeMeshSlots && iSlot < SIR_GL_MAX_NODE_MESH_SLOTS; ++iSlot ) {
+		szMeshSlots[iSlot].pVertices = meshBank.getSlotVertices( iSlot );
+		szMeshSlots[iSlot].nVertexCount = meshBank.getSlotVertexCount( iSlot );
+	}
+	if ( nNodeMeshSlots > 0u ) {
+		printf( "SIREngine: loaded %u unique per-node OBJ mesh(es) from %s\n", nNodeMeshSlots, pszScenePath );
+	}
+
 	SIRApplication application;
 	SIRRuntimeHost runtime;
 	char szTitle[160] = {};
@@ -802,8 +821,10 @@ static int sirRunSceneFile( const char *pszScenePath, const char *pszScriptPath,
 	callbacks.pTextureRGBA8 = texture.pRGBA8;
 	callbacks.nTextureWidth = texture.nWidth;
 	callbacks.nTextureHeight = texture.nHeight;
-	const bool bHasCallbacks =
-	    callbacks.pfnOnFrame != nullptr || callbacks.pCustomMeshVertices != nullptr || callbacks.pTextureRGBA8 != nullptr;
+	callbacks.pNodeMeshSlots = nNodeMeshSlots > 0u ? szMeshSlots : nullptr;
+	callbacks.nNodeMeshSlotCount = nNodeMeshSlots;
+	const bool bHasCallbacks = callbacks.pfnOnFrame != nullptr || callbacks.pCustomMeshVertices != nullptr ||
+	                           callbacks.pTextureRGBA8 != nullptr || callbacks.nNodeMeshSlotCount > 0u;
 	const int nResult =
 	    sirRunOpenGLSceneWindow( application, runtime, szTitle, szVisuals, nVisualCount, bHasCallbacks ? &callbacks : nullptr );
 	free( pScript );

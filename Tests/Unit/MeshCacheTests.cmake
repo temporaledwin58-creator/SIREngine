@@ -70,3 +70,10 @@ add_executable(SIRTextureLoaderTests SIRTextureLoaderTests.cpp)
 target_link_libraries(SIRTextureLoaderTests PRIVATE SIR::MeshCache)
 add_test(NAME mesh.texture.loader COMMAND SIRTextureLoaderTests)
 sir_configure_owned_target(SIRTextureLoaderTests)
+
+# [ES] Test unitario del banco deduplicado de mallas .obj por nodo en escenas .tscn (Modulo 5.2).
+# [EN] Unit test for the deduplicated per-node .obj mesh bank for .tscn scenes (Milestone 5.2).
+add_executable(SIRSceneMeshBankTests SIRSceneMeshBankTests.cpp)
+target_link_libraries(SIRSceneMeshBankTests PRIVATE SIR::MeshCache)
+add_test(NAME mesh.scene.node-meshes COMMAND SIRSceneMeshBankTests)
+sir_configure_owned_target(SIRSceneMeshBankTests)
