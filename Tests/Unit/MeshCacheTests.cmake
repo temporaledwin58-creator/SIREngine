@@ -57,9 +57,16 @@ target_link_libraries(SIRMeshCacheIdentityTests PRIVATE SIR::MeshCache)
 add_test(NAME mesh.cache.identity-revision COMMAND SIRMeshCacheIdentityTests)
 sir_configure_owned_target(SIRMeshCacheIdentityTests)
 
-# [ES] Test unitario del cargador Wavefront .obj acotado en memoria (Modulo 4.1A).
-# [EN] Unit test for the memory-bounded Wavefront .obj loader (Milestone 4.1A).
+# [ES] Test unitario del cargador Wavefront .obj acotado en memoria (Modulo 4.1A / 5.1).
+# [EN] Unit test for the memory-bounded Wavefront .obj loader (Milestone 4.1A / 5.1).
 add_executable(SIRObjMeshLoaderTests SIRObjMeshLoaderTests.cpp)
 target_link_libraries(SIRObjMeshLoaderTests PRIVATE SIR::MeshCache)
 add_test(NAME mesh.obj.loader COMMAND SIRObjMeshLoaderTests)
 sir_configure_owned_target(SIRObjMeshLoaderTests)
+
+# [ES] Test unitario del cargador de texturas 2D (.bmp/.tga) acotado en memoria (Modulo 5.1).
+# [EN] Unit test for the memory-bounded 2D texture loader (.bmp/.tga) (Milestone 5.1).
+add_executable(SIRTextureLoaderTests SIRTextureLoaderTests.cpp)
+target_link_libraries(SIRTextureLoaderTests PRIVATE SIR::MeshCache)
+add_test(NAME mesh.texture.loader COMMAND SIRTextureLoaderTests)
+sir_configure_owned_target(SIRTextureLoaderTests)

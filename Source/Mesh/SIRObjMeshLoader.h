@@ -36,16 +36,17 @@ typedef enum sirObjLoadResult_e : uint8_t
 	SIR_OBJ_CAPACITY = 5
 } sirObjLoadResult_t;
 
-// [ES] Vertice empaquetado de 9 floats (pos xyz, normal xyz, color rgb), listo para VBO OpenGL 2.1 y 3.3+.
-// [EN] Packed 9-float vertex (pos xyz, normal xyz, color rgb), ready for OpenGL 2.1 and 3.3+ VBOs.
+// [ES] Vertice empaquetado de 11 floats (pos xyz, normal xyz, color rgb, uv xy), listo para VBO OpenGL 2.1 y 3.3+.
+// [EN] Packed 11-float vertex (pos xyz, normal xyz, color rgb, uv xy), ready for OpenGL 2.1 and 3.3+ VBOs.
 typedef struct sirObjVertex_s
 {
 	float fPos[3];
 	float fNormal[3];
 	float fColor[3];
+	float fUV[2];
 } sirObjVertex_t;
 
-static_assert( sizeof( sirObjVertex_t ) == 9 * sizeof( float ), "sirObjVertex_t must stay tightly packed (9 floats)" );
+static_assert( sizeof( sirObjVertex_t ) == 11 * sizeof( float ), "sirObjVertex_t must stay tightly packed (11 floats)" );
 
 // [ES] Buffers temporales propiedad del llamador para respetar la disciplina estricta de memoria UMA (512 MB).
 // [EN] Caller-owned scratch buffers to enforce strict UMA memory discipline (512 MB runtime budget).
@@ -57,21 +58,24 @@ typedef struct sirObjLoadBuffers_s
 	uint32_t nMaxNormals;
 	sirObjVertex_t *pOutVertices; // [ES] Salida triangulada / [EN] Triangulated vertex output
 	uint32_t nMaxVertices;
+	float *pScratchUVs; // [ES] 2 floats por UV 'vt' (opcional, nulo si no se usa) / [EN] 2 floats per 'vt' UV (optional, nullable)
+	uint32_t nMaxUVs;
 } sirObjLoadBuffers_t;
 
-// [ES] Estadisticas de la malla cargada (vertices triangulados y triangulos).
-// [EN] Loaded mesh statistics (triangulated vertex count and triangle count).
+// [ES] Estadisticas de la malla cargada (vertices triangulados, triangulos y atributos fuente).
+// [EN] Loaded mesh statistics (triangulated vertex count, triangle count, and source attribute counts).
 typedef struct sirObjMeshInfo_s
 {
 	uint32_t nVertexCount;
 	uint32_t nTriangleCount;
 	uint32_t nSourcePositions;
 	uint32_t nSourceNormals;
+	uint32_t nSourceUVs;
 } sirObjMeshInfo_t;
 
-// [ES] Parsea texto Wavefront .obj (v, vn, f con triangulos/quads e indices negativos) dentro de buffers acotados.
+// [ES] Parsea texto Wavefront .obj (v, vt, vn, f con triangulos/quads e indices negativos) dentro de buffers acotados.
 //      Si una cara no indica normales (vn), calcula automaticamente la normal plana del triangulo.
-// [EN] Parses Wavefront .obj text (v, vn, f with triangles/quads and negative indices) into caller-bounded buffers.
+// [EN] Parses Wavefront .obj text (v, vt, vn, f with triangles/quads and negative indices) into caller-bounded buffers.
 //      Automatically computes flat triangle normals when faces omit 'vn' indices.
 sirObjLoadResult_t sirMeshLoadObjMemory( const char *pszText, size_t nBytes, const sirObjLoadBuffers_t& buffers,
                                          sirObjMeshInfo_t *pOutInfo ) noexcept;

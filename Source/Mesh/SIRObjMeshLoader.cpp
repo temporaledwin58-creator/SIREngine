@@ -36,7 +36,7 @@ static bool sirObjResolveIndex( int32_t iRaw, uint32_t nCount, uint32_t *pOut ) 
 
 // [ES] Parsea un token de vertice de cara OBJ ("v", "v/vt", "v//vn" o "v/vt/vn").
 // [EN] Parses a single OBJ face vertex token ("v", "v/vt", "v//vn", or "v/vt/vn").
-static bool sirObjParseFaceCorner( const char *pszToken, int32_t *pPosIdx, int32_t *pNormIdx ) noexcept
+static bool sirObjParseFaceCorner( const char *pszToken, int32_t *pPosIdx, int32_t *pUvIdx, int32_t *pNormIdx ) noexcept
 {
 	if ( pszToken == nullptr || *pszToken == '\0' ) {
 		return false;
@@ -47,12 +47,18 @@ static bool sirObjParseFaceCorner( const char *pszToken, int32_t *pPosIdx, int32
 		return false;
 	}
 	*pPosIdx = ( int32_t )nPos;
+	*pUvIdx = 0;
 	*pNormIdx = 0;
 	if ( *pEnd == '/' ) {
 		++pEnd;
-		// [ES] Salta el indice opcional de coordenada de textura (vt) / [EN] Skip optional texture coord index (vt)
-		while ( *pEnd != '\0' && *pEnd != '/' ) {
-			++pEnd;
+		// [ES] Lee el indice opcional de coordenada de textura (vt) / [EN] Parse optional texture coordinate index (vt)
+		if ( *pEnd != '\0' && *pEnd != '/' ) {
+			char *pUvEnd = nullptr;
+			const long nUv = strtol( pEnd, &pUvEnd, 10 );
+			if ( pUvEnd != pEnd && nUv != 0 ) {
+				*pUvIdx = ( int32_t )nUv;
+			}
+			pEnd = pUvEnd;
 		}
 		if ( *pEnd == '/' ) {
 			++pEnd;
@@ -100,6 +106,7 @@ sirObjLoadResult_t sirMeshLoadObjMemory( const char *pszText, size_t nBytes, con
 
 	uint32_t nPositions = 0;
 	uint32_t nNormals = 0;
+	uint32_t nUVs = 0;
 	uint32_t nVertices = 0;
 
 	size_t iPos = 0;
@@ -139,6 +146,16 @@ sirObjLoadResult_t sirMeshLoadObjMemory( const char *pszText, size_t nBytes, con
 			buffers.pScratchPositions[nPositions * 3 + 1] = y;
 			buffers.pScratchPositions[nPositions * 3 + 2] = z;
 			++nPositions;
+		} else if ( p[0] == 'v' && p[1] == 't' && ( p[2] == ' ' || p[2] == '\t' ) ) {
+			float u = 0.0f, v = 0.0f;
+			if ( sscanf( p + 3, "%f %f", &u, &v ) != 2 || !isfinite( u ) || !isfinite( v ) ) {
+				return SIR_OBJ_INVALID_SYNTAX;
+			}
+			if ( buffers.pScratchUVs != nullptr && nUVs < buffers.nMaxUVs ) {
+				buffers.pScratchUVs[nUVs * 2 + 0] = u;
+				buffers.pScratchUVs[nUVs * 2 + 1] = v;
+				++nUVs;
+			}
 		} else if ( p[0] == 'v' && p[1] == 'n' && ( p[2] == ' ' || p[2] == '\t' ) ) {
 			float nx = 0.0f, ny = 0.0f, nz = 0.0f;
 			if ( sscanf( p + 3, "%f %f %f", &nx, &ny, &nz ) != 3 || !isfinite( nx ) || !isfinite( ny ) || !isfinite( nz ) ) {
@@ -154,6 +171,7 @@ sirObjLoadResult_t sirMeshLoadObjMemory( const char *pszText, size_t nBytes, con
 			// [ES] Parsea hasta 16 vertices por poligono y triangula en abanico (fan triangulation).
 			// [EN] Parses up to 16 corners per polygon face and emits fan-triangulated triangles.
 			int32_t szCornerPos[16] = {};
+			int32_t szCornerUV[16] = {};
 			int32_t szCornerNorm[16] = {};
 			uint32_t nCorners = 0;
 			const char *q = p + 2;
@@ -170,7 +188,7 @@ sirObjLoadResult_t sirMeshLoadObjMemory( const char *pszText, size_t nBytes, con
 					szTok[nTok++] = *q++;
 				}
 				szTok[nTok] = '\0';
-				if ( !sirObjParseFaceCorner( szTok, &szCornerPos[nCorners], &szCornerNorm[nCorners] ) ) {
+				if ( !sirObjParseFaceCorner( szTok, &szCornerPos[nCorners], &szCornerUV[nCorners], &szCornerNorm[nCorners] ) ) {
 					return SIR_OBJ_INVALID_SYNTAX;
 				}
 				++nCorners;
@@ -185,10 +203,16 @@ sirObjLoadResult_t sirMeshLoadObjMemory( const char *pszText, size_t nBytes, con
 				}
 				const uint32_t szIdx[3] = { 0, t, t + 1 };
 				uint32_t szResolvedPos[3] = {};
+				uint32_t szResolvedUV[3] = { UINT32_MAX, UINT32_MAX, UINT32_MAX };
 				uint32_t szResolvedNorm[3] = { UINT32_MAX, UINT32_MAX, UINT32_MAX };
 				for ( uint32_t k = 0; k < 3; ++k ) {
 					if ( !sirObjResolveIndex( szCornerPos[szIdx[k]], nPositions, &szResolvedPos[k] ) ) {
 						return SIR_OBJ_OUT_OF_RANGE_INDEX;
+					}
+					if ( szCornerUV[szIdx[k]] != 0 && buffers.pScratchUVs != nullptr ) {
+						if ( !sirObjResolveIndex( szCornerUV[szIdx[k]], nUVs, &szResolvedUV[k] ) ) {
+							return SIR_OBJ_OUT_OF_RANGE_INDEX;
+						}
 					}
 					if ( szCornerNorm[szIdx[k]] != 0 && buffers.pScratchNormals != nullptr ) {
 						if ( !sirObjResolveIndex( szCornerNorm[szIdx[k]], nNormals, &szResolvedNorm[k] ) ) {
@@ -215,6 +239,13 @@ sirObjLoadResult_t sirMeshLoadObjMemory( const char *pszText, size_t nBytes, con
 					dst.fColor[0] = 1.0f;
 					dst.fColor[1] = 1.0f;
 					dst.fColor[2] = 1.0f;
+					if ( szResolvedUV[k] != UINT32_MAX ) {
+						dst.fUV[0] = buffers.pScratchUVs[szResolvedUV[k] * 2 + 0];
+						dst.fUV[1] = buffers.pScratchUVs[szResolvedUV[k] * 2 + 1];
+					} else {
+						dst.fUV[0] = 0.0f;
+						dst.fUV[1] = 0.0f;
+					}
 				}
 			}
 		}
@@ -227,5 +258,6 @@ sirObjLoadResult_t sirMeshLoadObjMemory( const char *pszText, size_t nBytes, con
 	pOutInfo->nTriangleCount = nVertices / 3;
 	pOutInfo->nSourcePositions = nPositions;
 	pOutInfo->nSourceNormals = nNormals;
+	pOutInfo->nSourceUVs = nUVs;
 	return SIR_OBJ_OK;
 }

@@ -58,10 +58,15 @@ typedef struct sirGLViewportCallbacks_s
 	sirGLSaveCallback_t pfnOnSave;
 	sirGLFrameCallback_t pfnOnFrame;
 	void *pUser;
-	// [ES] Malla 3D opcional (.obj) empaquetada a 9 floats/vertice (pos, normal, color); si es nula usa el cubo por defecto.
-	// [EN] Optional 3D mesh (.obj) packed at 9 floats/vertex (pos, normal, color); falls back to the default cube when null.
+	// [ES] Malla 3D opcional (.obj) empaquetada a 11 floats/vertice (pos, normal, color, uv); si es nula usa el cubo por defecto.
+	// [EN] Optional 3D mesh (.obj) packed at 11 floats/vertex (pos, normal, color, uv); falls back to the default cube when null.
 	const float *pCustomMeshVertices;
 	uint32_t nCustomMeshVertexCount;
+	// [ES] Textura 2D RGBA8 opcional (origen inferior-izquierdo) muestreada en shaders OpenGL 2.1..4.6.
+	// [EN] Optional RGBA8 2D texture (bottom-left origin) sampled by OpenGL 2.1..4.6 shaders.
+	const uint8_t *pTextureRGBA8;
+	uint32_t nTextureWidth;
+	uint32_t nTextureHeight;
 } sirGLViewportCallbacks_t;
 
 // [ES] Abre el viewport OpenGL (2.1..4.6) con un cubo por defecto y el runtime integrado.

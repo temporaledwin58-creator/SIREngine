@@ -59,6 +59,7 @@ typedef void ( *pfnGlBufferData_t )( GLenum, ptrdiff_t, const void *, GLenum );
 typedef void ( *pfnGlDeleteBuffers_t )( GLsizei, const GLuint * );
 typedef void ( *pfnGlEnableVertexAttribArray_t )( GLuint );
 typedef void ( *pfnGlVertexAttribPointer_t )( GLuint, GLint, GLenum, GLboolean, GLsizei, const void * );
+typedef void ( *pfnGlActiveTexture_t )( GLenum );
 
 typedef struct sirGLPipelineProcs_s
 {
@@ -89,7 +90,11 @@ typedef struct sirGLPipelineProcs_s
 	pfnGlDeleteBuffers_t glDeleteBuffers;
 	pfnGlEnableVertexAttribArray_t glEnableVertexAttribArray;
 	pfnGlVertexAttribPointer_t glVertexAttribPointer;
+	pfnGlActiveTexture_t glActiveTexture;
 } sirGLPipelineProcs_t;
+
+static constexpr GLenum SIR_GL_TEXTURE0 = 0x84C0;
+static constexpr uint32_t SIR_GL_VERTEX_FLOATS = 11u;
 
 static constexpr GLenum SIR_GL_ARRAY_BUFFER = 0x8892;
 static constexpr GLenum SIR_GL_STATIC_DRAW = 0x88E4;
@@ -150,6 +155,7 @@ static bool sirLoadPipelineProcs( sirGLPipelineProcs_t *pProcs ) noexcept
 	( void )sirLoadGLProc( "glGenVertexArrays", &pProcs->glGenVertexArrays );
 	( void )sirLoadGLProc( "glBindVertexArray", &pProcs->glBindVertexArray );
 	( void )sirLoadGLProc( "glDeleteVertexArrays", &pProcs->glDeleteVertexArrays );
+	( void )sirLoadGLProc( "glActiveTexture", &pProcs->glActiveTexture );
 	return bCore21;
 }
 
@@ -182,65 +188,80 @@ static GLuint sirCreateLitProgram( const sirGLPipelineProcs_t& gl, bool bUseGLSL
 	    "layout(location = 0) in vec3 aPos;\n"
 	    "layout(location = 1) in vec3 aNormal;\n"
 	    "layout(location = 2) in vec3 aColor;\n"
+	    "layout(location = 3) in vec2 aUV;\n"
 	    "uniform mat4 uModel;\n"
 	    "uniform mat4 uViewProj;\n"
 	    "uniform vec3 uTint;\n"
 	    "out vec3 vNormal;\n"
 	    "out vec3 vColor;\n"
+	    "out vec2 vUV;\n"
 	    "void main() {\n"
 	    "    vNormal = mat3(uModel) * aNormal;\n"
 	    "    vColor = aColor * uTint;\n"
+	    "    vUV = aUV;\n"
 	    "    gl_Position = uViewProj * uModel * vec4(aPos, 1.0);\n"
 	    "}\n";
 	static const char *s_pszFrag330 =
 	    "#version 330 core\n"
 	    "in vec3 vNormal;\n"
 	    "in vec3 vColor;\n"
+	    "in vec2 vUV;\n"
 	    "uniform int uUnlit;\n"
+	    "uniform int uHasTexture;\n"
+	    "uniform sampler2D uTexture;\n"
 	    "out vec4 FragColor;\n"
 	    "void main() {\n"
 	    "    if (uUnlit != 0) {\n"
 	    "        FragColor = vec4(vColor, 1.0);\n"
 	    "        return;\n"
 	    "    }\n"
+	    "    vec3 baseColor = (uHasTexture != 0) ? (vColor * texture(uTexture, vUV).rgb) : vColor;\n"
 	    "    vec3 N = normalize(vNormal);\n"
 	    "    vec3 L = normalize(vec3(0.55, 0.85, 0.65));\n"
 	    "    float diff = max(dot(N, L), 0.0);\n"
 	    "    float hemi = 0.25 + 0.20 * (N.y * 0.5 + 0.5);\n"
-	    "    vec3 lit = vColor * (hemi + 0.78 * diff);\n"
+	    "    vec3 lit = baseColor * (hemi + 0.78 * diff);\n"
 	    "    FragColor = vec4(lit, 1.0);\n"
 	    "}\n";
-	// OpenGL 2.1 / GLSL 1.20 programmable-shader floor (no VAOs or layout qualifiers required).
+	// [ES] Piso programable OpenGL 2.1 / GLSL 1.20 (sin VAOs ni calificadores layout).
+	// [EN] OpenGL 2.1 / GLSL 1.20 programmable-shader floor (no VAOs or layout qualifiers required).
 	static const char *s_pszVert120 =
 	    "#version 120\n"
 	    "attribute vec3 aPos;\n"
 	    "attribute vec3 aNormal;\n"
 	    "attribute vec3 aColor;\n"
+	    "attribute vec2 aUV;\n"
 	    "uniform mat4 uModel;\n"
 	    "uniform mat4 uViewProj;\n"
 	    "uniform vec3 uTint;\n"
 	    "varying vec3 vNormal;\n"
 	    "varying vec3 vColor;\n"
+	    "varying vec2 vUV;\n"
 	    "void main() {\n"
 	    "    vNormal = mat3(uModel) * aNormal;\n"
 	    "    vColor = aColor * uTint;\n"
+	    "    vUV = aUV;\n"
 	    "    gl_Position = uViewProj * uModel * vec4(aPos, 1.0);\n"
 	    "}\n";
 	static const char *s_pszFrag120 =
 	    "#version 120\n"
 	    "varying vec3 vNormal;\n"
 	    "varying vec3 vColor;\n"
+	    "varying vec2 vUV;\n"
 	    "uniform int uUnlit;\n"
+	    "uniform int uHasTexture;\n"
+	    "uniform sampler2D uTexture;\n"
 	    "void main() {\n"
 	    "    if (uUnlit != 0) {\n"
 	    "        gl_FragColor = vec4(vColor, 1.0);\n"
 	    "        return;\n"
 	    "    }\n"
+	    "    vec3 baseColor = (uHasTexture != 0) ? (vColor * texture2D(uTexture, vUV).rgb) : vColor;\n"
 	    "    vec3 N = normalize(vNormal);\n"
 	    "    vec3 L = normalize(vec3(0.55, 0.85, 0.65));\n"
 	    "    float diff = max(dot(N, L), 0.0);\n"
 	    "    float hemi = 0.25 + 0.20 * (N.y * 0.5 + 0.5);\n"
-	    "    vec3 lit = vColor * (hemi + 0.78 * diff);\n"
+	    "    vec3 lit = baseColor * (hemi + 0.78 * diff);\n"
 	    "    gl_FragColor = vec4(lit, 1.0);\n"
 	    "}\n";
 
@@ -260,6 +281,7 @@ static GLuint sirCreateLitProgram( const sirGLPipelineProcs_t& gl, bool bUseGLSL
 		gl.glBindAttribLocation( hProgram, 0, "aPos" );
 		gl.glBindAttribLocation( hProgram, 1, "aNormal" );
 		gl.glBindAttribLocation( hProgram, 2, "aColor" );
+		gl.glBindAttribLocation( hProgram, 3, "aUV" );
 	}
 	gl.glLinkProgram( hProgram );
 	gl.glDeleteShader( hVert );
@@ -541,31 +563,38 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	};
 	updateTitle( 0, nullptr );
 
-	// Lit 3D cube: 36 vertices x 9 floats (pos xyz, normal xyz, color rgb)
+	// [ES] Cubo 3D iluminado: 36 vertices x 11 floats (pos xyz, normal xyz, color rgb, uv xy).
+	// [EN] Lit 3D cube: 36 vertices x 11 floats (pos xyz, normal xyz, color rgb, uv xy).
 	static const float s_szCubeVertices[] = {
 	    // +Z
-	    -0.5f, -0.5f,  0.5f,  0,  0,  1, 1, 1, 1,  0.5f, -0.5f,  0.5f,  0,  0,  1, 1, 1, 1,  0.5f,  0.5f,  0.5f,  0,  0,  1, 1, 1, 1,
-	     0.5f,  0.5f,  0.5f,  0,  0,  1, 1, 1, 1, -0.5f,  0.5f,  0.5f,  0,  0,  1, 1, 1, 1, -0.5f, -0.5f,  0.5f,  0,  0,  1, 1, 1, 1,
+	    -0.5f, -0.5f,  0.5f,  0,  0,  1, 1, 1, 1, 0, 0,  0.5f, -0.5f,  0.5f,  0,  0,  1, 1, 1, 1, 1, 0,
+	     0.5f,  0.5f,  0.5f,  0,  0,  1, 1, 1, 1, 1, 1,  0.5f,  0.5f,  0.5f,  0,  0,  1, 1, 1, 1, 1, 1,
+	    -0.5f,  0.5f,  0.5f,  0,  0,  1, 1, 1, 1, 0, 1, -0.5f, -0.5f,  0.5f,  0,  0,  1, 1, 1, 1, 0, 0,
 	    // -Z
-	    -0.5f, -0.5f, -0.5f,  0,  0, -1, 1, 1, 1, -0.5f,  0.5f, -0.5f,  0,  0, -1, 1, 1, 1,  0.5f,  0.5f, -0.5f,  0,  0, -1, 1, 1, 1,
-	     0.5f,  0.5f, -0.5f,  0,  0, -1, 1, 1, 1,  0.5f, -0.5f, -0.5f,  0,  0, -1, 1, 1, 1, -0.5f, -0.5f, -0.5f,  0,  0, -1, 1, 1, 1,
+	    -0.5f, -0.5f, -0.5f,  0,  0, -1, 1, 1, 1, 1, 0, -0.5f,  0.5f, -0.5f,  0,  0, -1, 1, 1, 1, 1, 1,
+	     0.5f,  0.5f, -0.5f,  0,  0, -1, 1, 1, 1, 0, 1,  0.5f,  0.5f, -0.5f,  0,  0, -1, 1, 1, 1, 0, 1,
+	     0.5f, -0.5f, -0.5f,  0,  0, -1, 1, 1, 1, 0, 0, -0.5f, -0.5f, -0.5f,  0,  0, -1, 1, 1, 1, 1, 0,
 	    // -X
-	    -0.5f,  0.5f,  0.5f, -1,  0,  0, 1, 1, 1, -0.5f,  0.5f, -0.5f, -1,  0,  0, 1, 1, 1, -0.5f, -0.5f, -0.5f, -1,  0,  0, 1, 1, 1,
-	    -0.5f, -0.5f, -0.5f, -1,  0,  0, 1, 1, 1, -0.5f, -0.5f,  0.5f, -1,  0,  0, 1, 1, 1, -0.5f,  0.5f,  0.5f, -1,  0,  0, 1, 1, 1,
+	    -0.5f,  0.5f,  0.5f, -1,  0,  0, 1, 1, 1, 1, 1, -0.5f,  0.5f, -0.5f, -1,  0,  0, 1, 1, 1, 0, 1,
+	    -0.5f, -0.5f, -0.5f, -1,  0,  0, 1, 1, 1, 0, 0, -0.5f, -0.5f, -0.5f, -1,  0,  0, 1, 1, 1, 0, 0,
+	    -0.5f, -0.5f,  0.5f, -1,  0,  0, 1, 1, 1, 1, 0, -0.5f,  0.5f,  0.5f, -1,  0,  0, 1, 1, 1, 1, 1,
 	    // +X
-	     0.5f,  0.5f,  0.5f,  1,  0,  0, 1, 1, 1,  0.5f, -0.5f, -0.5f,  1,  0,  0, 1, 1, 1,  0.5f,  0.5f, -0.5f,  1,  0,  0, 1, 1, 1,
-	     0.5f, -0.5f, -0.5f,  1,  0,  0, 1, 1, 1,  0.5f,  0.5f,  0.5f,  1,  0,  0, 1, 1, 1,  0.5f, -0.5f,  0.5f,  1,  0,  0, 1, 1, 1,
+	     0.5f,  0.5f,  0.5f,  1,  0,  0, 1, 1, 1, 0, 1,  0.5f, -0.5f, -0.5f,  1,  0,  0, 1, 1, 1, 1, 0,
+	     0.5f,  0.5f, -0.5f,  1,  0,  0, 1, 1, 1, 1, 1,  0.5f, -0.5f, -0.5f,  1,  0,  0, 1, 1, 1, 1, 0,
+	     0.5f,  0.5f,  0.5f,  1,  0,  0, 1, 1, 1, 0, 1,  0.5f, -0.5f,  0.5f,  1,  0,  0, 1, 1, 1, 0, 0,
 	    // +Y
-	    -0.5f,  0.5f, -0.5f,  0,  1,  0, 1, 1, 1, -0.5f,  0.5f,  0.5f,  0,  1,  0, 1, 1, 1,  0.5f,  0.5f,  0.5f,  0,  1,  0, 1, 1, 1,
-	     0.5f,  0.5f,  0.5f,  0,  1,  0, 1, 1, 1,  0.5f,  0.5f, -0.5f,  0,  1,  0, 1, 1, 1, -0.5f,  0.5f, -0.5f,  0,  1,  0, 1, 1, 1,
+	    -0.5f,  0.5f, -0.5f,  0,  1,  0, 1, 1, 1, 0, 1, -0.5f,  0.5f,  0.5f,  0,  1,  0, 1, 1, 1, 0, 0,
+	     0.5f,  0.5f,  0.5f,  0,  1,  0, 1, 1, 1, 1, 0,  0.5f,  0.5f,  0.5f,  0,  1,  0, 1, 1, 1, 1, 0,
+	     0.5f,  0.5f, -0.5f,  0,  1,  0, 1, 1, 1, 1, 1, -0.5f,  0.5f, -0.5f,  0,  1,  0, 1, 1, 1, 0, 1,
 	    // -Y
-	    -0.5f, -0.5f, -0.5f,  0, -1,  0, 1, 1, 1,  0.5f, -0.5f, -0.5f,  0, -1,  0, 1, 1, 1,  0.5f, -0.5f,  0.5f,  0, -1,  0, 1, 1, 1,
-	     0.5f, -0.5f,  0.5f,  0, -1,  0, 1, 1, 1, -0.5f, -0.5f,  0.5f,  0, -1,  0, 1, 1, 1, -0.5f, -0.5f, -0.5f,  0, -1,  0, 1, 1, 1 };
+	    -0.5f, -0.5f, -0.5f,  0, -1,  0, 1, 1, 1, 0, 0,  0.5f, -0.5f, -0.5f,  0, -1,  0, 1, 1, 1, 1, 0,
+	     0.5f, -0.5f,  0.5f,  0, -1,  0, 1, 1, 1, 1, 1,  0.5f, -0.5f,  0.5f,  0, -1,  0, 1, 1, 1, 1, 1,
+	    -0.5f, -0.5f,  0.5f,  0, -1,  0, 1, 1, 1, 0, 1, -0.5f, -0.5f, -0.5f,  0, -1,  0, 1, 1, 1, 0, 0 };
 
 	// Editor ground grid (-8..8 on X and Z) with colored X (red) and Z (blue) axes
 	constexpr int N_GRID_HALF = 8;
 	constexpr uint32_t N_GRID_LINES = ( uint32_t )( ( N_GRID_HALF * 2 + 1 ) * 2 );
-	float szGridVertices[N_GRID_LINES * 2 * 9] = {};
+	float szGridVertices[N_GRID_LINES * 2 * SIR_GL_VERTEX_FLOATS] = {};
 	uint32_t nGridFloat = 0;
 	auto pushGridVert = [&]( float x, float y, float z, float r, float g, float b ) {
 		szGridVertices[nGridFloat++] = x;
@@ -577,6 +606,8 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 		szGridVertices[nGridFloat++] = r;
 		szGridVertices[nGridFloat++] = g;
 		szGridVertices[nGridFloat++] = b;
+		szGridVertices[nGridFloat++] = 0.0f;
+		szGridVertices[nGridFloat++] = 0.0f;
 	};
 	for ( int i = -N_GRID_HALF; i <= N_GRID_HALF; ++i ) {
 		const float f = ( float )i;
@@ -597,25 +628,30 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	GLuint hCubeVAO = 0, hCubeVBO = 0;
 	GLuint hGridVAO = 0, hGridVBO = 0;
 	GLuint hLinkVAO = 0, hLinkVBO = 0;
+	GLuint hTexture = 0;
 	GLint iUniformModel = -1, iUniformViewProj = -1, iUniformTint = -1, iUniformUnlit = -1;
+	GLint iUniformHasTexture = -1, iUniformTexture = -1;
+	const GLsizei nStride = ( GLsizei )( SIR_GL_VERTEX_FLOATS * sizeof( float ) );
 	auto bindMeshAttribs = [&]( GLuint hVAO, GLuint hVBO ) {
 		if ( bUseVAO && hVAO != 0 ) {
 			gl.glBindVertexArray( hVAO );
 		} else {
 			gl.glBindBuffer( SIR_GL_ARRAY_BUFFER, hVBO );
 			gl.glEnableVertexAttribArray( 0 );
-			gl.glVertexAttribPointer( 0, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ), ( const void * )0 );
+			gl.glVertexAttribPointer( 0, 3, GL_FLOAT, GL_FALSE, nStride, ( const void * )0 );
 			gl.glEnableVertexAttribArray( 1 );
-			gl.glVertexAttribPointer( 1, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ), ( const void * )( 3 * sizeof( float ) ) );
+			gl.glVertexAttribPointer( 1, 3, GL_FLOAT, GL_FALSE, nStride, ( const void * )( 3 * sizeof( float ) ) );
 			gl.glEnableVertexAttribArray( 2 );
-			gl.glVertexAttribPointer( 2, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ), ( const void * )( 6 * sizeof( float ) ) );
+			gl.glVertexAttribPointer( 2, 3, GL_FLOAT, GL_FALSE, nStride, ( const void * )( 6 * sizeof( float ) ) );
+			gl.glEnableVertexAttribArray( 3 );
+			gl.glVertexAttribPointer( 3, 2, GL_FLOAT, GL_FALSE, nStride, ( const void * )( 9 * sizeof( float ) ) );
 		}
 	};
 	const bool bHasCustomMesh = pCallbacks != nullptr && pCallbacks->pCustomMeshVertices != nullptr &&
 	                            pCallbacks->nCustomMeshVertexCount >= 3;
 	const float *pNodeMeshVerts = bHasCustomMesh ? pCallbacks->pCustomMeshVertices : s_szCubeVertices;
 	const uint32_t nNodeMeshVertCount = bHasCustomMesh ? pCallbacks->nCustomMeshVertexCount : 36u;
-	const size_t nNodeMeshBytes = ( size_t )nNodeMeshVertCount * 9u * sizeof( float );
+	const size_t nNodeMeshBytes = ( size_t )nNodeMeshVertCount * SIR_GL_VERTEX_FLOATS * sizeof( float );
 	if ( bHasPipeline ) {
 		hProgram = sirCreateLitProgram( gl, bUseGLSL330 );
 		if ( hProgram == 0 && bUseGLSL330 ) {
@@ -626,6 +662,8 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			iUniformViewProj = gl.glGetUniformLocation( hProgram, "uViewProj" );
 			iUniformTint = gl.glGetUniformLocation( hProgram, "uTint" );
 			iUniformUnlit = gl.glGetUniformLocation( hProgram, "uUnlit" );
+			iUniformHasTexture = gl.glGetUniformLocation( hProgram, "uHasTexture" );
+			iUniformTexture = gl.glGetUniformLocation( hProgram, "uTexture" );
 
 			auto setupMeshVAO = [&]( GLuint *pVAO, GLuint *pVBO, const float *pVerts, size_t nBytes, GLenum eUsage ) {
 				gl.glGenBuffers( 1, pVBO );
@@ -637,13 +675,13 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				gl.glBufferData( SIR_GL_ARRAY_BUFFER, ( ptrdiff_t )nBytes, pVerts, eUsage );
 				if ( bUseVAO ) {
 					gl.glEnableVertexAttribArray( 0 );
-					gl.glVertexAttribPointer( 0, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ), ( const void * )0 );
+					gl.glVertexAttribPointer( 0, 3, GL_FLOAT, GL_FALSE, nStride, ( const void * )0 );
 					gl.glEnableVertexAttribArray( 1 );
-					gl.glVertexAttribPointer( 1, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ),
-					                          ( const void * )( 3 * sizeof( float ) ) );
+					gl.glVertexAttribPointer( 1, 3, GL_FLOAT, GL_FALSE, nStride, ( const void * )( 3 * sizeof( float ) ) );
 					gl.glEnableVertexAttribArray( 2 );
-					gl.glVertexAttribPointer( 2, 3, GL_FLOAT, GL_FALSE, 9 * ( GLsizei )sizeof( float ),
-					                          ( const void * )( 6 * sizeof( float ) ) );
+					gl.glVertexAttribPointer( 2, 3, GL_FLOAT, GL_FALSE, nStride, ( const void * )( 6 * sizeof( float ) ) );
+					gl.glEnableVertexAttribArray( 3 );
+					gl.glVertexAttribPointer( 3, 2, GL_FLOAT, GL_FALSE, nStride, ( const void * )( 9 * sizeof( float ) ) );
 					gl.glBindVertexArray( 0 );
 				} else {
 					gl.glBindBuffer( SIR_GL_ARRAY_BUFFER, 0 );
@@ -651,7 +689,23 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			};
 			setupMeshVAO( &hCubeVAO, &hCubeVBO, pNodeMeshVerts, nNodeMeshBytes, SIR_GL_STATIC_DRAW );
 			setupMeshVAO( &hGridVAO, &hGridVBO, szGridVertices, sizeof( szGridVertices ), SIR_GL_STATIC_DRAW );
-			setupMeshVAO( &hLinkVAO, &hLinkVBO, nullptr, 68 * 2 * 9 * sizeof( float ), SIR_GL_DYNAMIC_DRAW );
+			setupMeshVAO( &hLinkVAO, &hLinkVBO, nullptr, 68 * 2 * SIR_GL_VERTEX_FLOATS * sizeof( float ), SIR_GL_DYNAMIC_DRAW );
+
+			// [ES] Carga opcional de textura 2D RGBA8 en GPU (compatible con OpenGL 2.1..4.6 sin extensiones).
+			// [EN] Optional GPU upload of an RGBA8 2D texture (OpenGL 2.1..4.6 compatible, no extensions required).
+			if ( pCallbacks != nullptr && pCallbacks->pTextureRGBA8 != nullptr && pCallbacks->nTextureWidth > 0 &&
+			     pCallbacks->nTextureHeight > 0 ) {
+				glGenTextures( 1, &hTexture );
+				glBindTexture( GL_TEXTURE_2D, hTexture );
+				glPixelStorei( GL_UNPACK_ALIGNMENT, 1 );
+				glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
+				glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
+				glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT );
+				glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT );
+				glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA, ( GLsizei )pCallbacks->nTextureWidth, ( GLsizei )pCallbacks->nTextureHeight,
+				              0, GL_RGBA, GL_UNSIGNED_BYTE, pCallbacks->pTextureRGBA8 );
+				glBindTexture( GL_TEXTURE_2D, 0 );
+			}
 		}
 	}
 
@@ -894,6 +948,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			gl.glUniformMatrix4fv( iUniformModel, 1, GL_FALSE, szIdentity );
 			gl.glUniform3f( iUniformTint, 1.0f, 1.0f, 1.0f );
 			gl.glUniform1i( iUniformUnlit, 1 );
+			gl.glUniform1i( iUniformHasTexture, 0 );
 
 			// 1. Draw 3D ground grid (unlit)
 			if ( bShowGrid ) {
@@ -902,15 +957,15 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			}
 
 			// 2. Draw parent-child hierarchy connection lines + RGB XYZ gizmo on selected node
-			float szLinks[68 * 2 * 9] = {};
+			float szLinks[68 * 2 * SIR_GL_VERTEX_FLOATS] = {};
 			uint32_t nLinkVerts = 0;
 			auto pushLine = [&]( float ax, float ay, float az, float bx, float by, float bz, float r, float g, float b ) {
 				if ( nLinkVerts + 2 > 136 ) {
 					return;
 				}
-				float *pDst = szLinks + ( size_t )nLinkVerts * 9;
-				pDst[0] = ax; pDst[1] = ay; pDst[2] = az; pDst[3] = 0; pDst[4] = 1; pDst[5] = 0; pDst[6] = r; pDst[7] = g; pDst[8] = b;
-				pDst[9] = bx; pDst[10] = by; pDst[11] = bz; pDst[12] = 0; pDst[13] = 1; pDst[14] = 0; pDst[15] = r; pDst[16] = g; pDst[17] = b;
+				float *pDst = szLinks + ( size_t )nLinkVerts * SIR_GL_VERTEX_FLOATS;
+				pDst[0] = ax; pDst[1] = ay; pDst[2] = az; pDst[3] = 0; pDst[4] = 1; pDst[5] = 0; pDst[6] = r; pDst[7] = g; pDst[8] = b; pDst[9] = 0; pDst[10] = 0;
+				pDst[11] = bx; pDst[12] = by; pDst[13] = bz; pDst[14] = 0; pDst[15] = 1; pDst[16] = 0; pDst[17] = r; pDst[18] = g; pDst[19] = b; pDst[20] = 0; pDst[21] = 0;
 				nLinkVerts += 2;
 			};
 			for ( uint32_t iNode = 0; iNode < nNodeCount; ++iNode ) {
@@ -932,14 +987,24 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			}
 			if ( nLinkVerts > 0 && hLinkVBO != 0 ) {
 				gl.glBindBuffer( SIR_GL_ARRAY_BUFFER, hLinkVBO );
-				gl.glBufferData( SIR_GL_ARRAY_BUFFER, ( ptrdiff_t )( ( size_t )nLinkVerts * 9 * sizeof( float ) ), szLinks,
-				                 SIR_GL_DYNAMIC_DRAW );
+				gl.glBufferData( SIR_GL_ARRAY_BUFFER, ( ptrdiff_t )( ( size_t )nLinkVerts * SIR_GL_VERTEX_FLOATS * sizeof( float ) ),
+				                 szLinks, SIR_GL_DYNAMIC_DRAW );
 				bindMeshAttribs( hLinkVAO, hLinkVBO );
 				glDrawArrays( GL_LINES, 0, ( GLsizei )nLinkVerts );
 			}
 
-			// 3. Draw lit 3D scene nodes (selected node highlighted)
+			// 3. Draw lit 3D scene nodes (selected node highlighted, with optional 2D texture)
 			gl.glUniform1i( iUniformUnlit, 0 );
+			if ( hTexture != 0 ) {
+				if ( gl.glActiveTexture != nullptr ) {
+					gl.glActiveTexture( SIR_GL_TEXTURE0 );
+				}
+				glBindTexture( GL_TEXTURE_2D, hTexture );
+				gl.glUniform1i( iUniformTexture, 0 );
+				gl.glUniform1i( iUniformHasTexture, 1 );
+			} else {
+				gl.glUniform1i( iUniformHasTexture, 0 );
+			}
 			bindMeshAttribs( hCubeVAO, hCubeVBO );
 			for ( uint32_t iNode = 0; iNode < nNodeCount; ++iNode ) {
 				const sirGLSceneNodeVisual_t& node = pNodes[iNode];
@@ -955,6 +1020,9 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				}
 				glDrawArrays( GL_TRIANGLES, 0, ( GLsizei )nNodeMeshVertCount );
 			}
+			if ( hTexture != 0 ) {
+				glBindTexture( GL_TEXTURE_2D, 0 );
+			}
 			if ( bUseVAO ) {
 				gl.glBindVertexArray( 0 );
 			} else {
@@ -965,6 +1033,9 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 		glXSwapBuffers( pDisplay, hWindow );
 	}
 
+	if ( hTexture != 0 ) {
+		glDeleteTextures( 1, &hTexture );
+	}
 	if ( bHasPipeline ) {
 		if ( hLinkVBO != 0 ) {
 			gl.glDeleteBuffers( 1, &hLinkVBO );

@@ -7,6 +7,7 @@
 #include <Core/Platform/Input/SIRInputService.h>
 #include <Editor/Host/SIREditorSceneWorkspace.h>
 #include <Mesh/SIRObjMeshLoader.h>
+#include <Mesh/SIRTextureLoader.h>
 #include <Scripting/Language/SIRLangSourceCompiler.h>
 #include <Scripting/Language/SIRLangGraphVM.h>
 #include <World/Collision/SIRWorldCollision.h>
@@ -575,23 +576,27 @@ static bool sirLoadObjFileBounded( const char *pszObjPath, sirLoadedObjMesh_t *p
 
 	constexpr uint32_t MAX_POS = 16384u;
 	constexpr uint32_t MAX_NORM = 16384u;
-	constexpr uint32_t MAX_VERTS = 49152u; // ~1.7 MiB packed vertices
+	constexpr uint32_t MAX_UVS = 16384u;
+	constexpr uint32_t MAX_VERTS = 49152u; // ~2.1 MiB packed vertices (11 floats/vertex)
 	float *pScratchPos = ( float * )malloc( ( size_t )MAX_POS * 3u * sizeof( float ) );
 	float *pScratchNorm = ( float * )malloc( ( size_t )MAX_NORM * 3u * sizeof( float ) );
+	float *pScratchUV = ( float * )malloc( ( size_t )MAX_UVS * 2u * sizeof( float ) );
 	sirObjVertex_t *pVerts = ( sirObjVertex_t * )malloc( ( size_t )MAX_VERTS * sizeof( sirObjVertex_t ) );
-	if ( pScratchPos == nullptr || pScratchNorm == nullptr || pVerts == nullptr ) {
+	if ( pScratchPos == nullptr || pScratchNorm == nullptr || pScratchUV == nullptr || pVerts == nullptr ) {
 		free( pScratchPos );
 		free( pScratchNorm );
+		free( pScratchUV );
 		free( pVerts );
 		free( pText );
 		return false;
 	}
 
-	const sirObjLoadBuffers_t bufs = { pScratchPos, MAX_POS, pScratchNorm, MAX_NORM, pVerts, MAX_VERTS };
+	const sirObjLoadBuffers_t bufs = { pScratchPos, MAX_POS, pScratchNorm, MAX_NORM, pVerts, MAX_VERTS, pScratchUV, MAX_UVS };
 	sirObjMeshInfo_t info = {};
 	const sirObjLoadResult_t eRes = sirMeshLoadObjMemory( pText, nRead, bufs, &info );
 	free( pScratchPos );
 	free( pScratchNorm );
+	free( pScratchUV );
 	free( pText );
 	if ( eRes != SIR_OBJ_OK ) {
 		free( pVerts );
@@ -600,13 +605,74 @@ static bool sirLoadObjFileBounded( const char *pszObjPath, sirLoadedObjMesh_t *p
 	}
 	pOut->pVertices = pVerts;
 	pOut->nVertexCount = info.nVertexCount;
-	printf( "SIREngine: loaded OBJ mesh %s (%u triangles, %u vertices)\n", pszObjPath, info.nTriangleCount, info.nVertexCount );
+	printf( "SIREngine: loaded OBJ mesh %s (%u triangles, %u vertices, %u UVs)\n", pszObjPath, info.nTriangleCount, info.nVertexCount,
+	        info.nSourceUVs );
 	return true;
 }
 
-// [ES] Carga una escena .tscn con SIREditorSceneWorkspace (presupuesto base 512 MiB UMA) y la ejecuta en el viewport 3D con script y malla opcionales.
-// [EN] Loads a .tscn scene via SIREditorSceneWorkspace (512 MiB UMA base budget) and runs it in the 3D viewport with optional script and mesh.
-static int sirRunSceneFile( const char *pszScenePath, const char *pszScriptPath, const char *pszMeshPath ) noexcept
+// [ES] Almacenamiento acotado de textura 2D RGBA8 cargada desde disco (presupuesto maximo 16 MiB dentro de UMA 512 MB).
+// [EN] Bounded storage for a disk-loaded RGBA8 2D texture (16 MiB cap within the 512 MB UMA runtime budget).
+typedef struct sirLoadedTexture_s
+{
+	uint8_t *pRGBA8;
+	uint32_t nWidth;
+	uint32_t nHeight;
+} sirLoadedTexture_t;
+
+// [ES] Lee y decodifica una textura .bmp o .tga en memoria acotada usando sirTextureLoadMemory().
+// [EN] Reads and decodes a .bmp or .tga texture into bounded memory using sirTextureLoadMemory().
+static bool sirLoadTextureFileBounded( const char *pszTexPath, sirLoadedTexture_t *pOut ) noexcept
+{
+	if ( pszTexPath == nullptr || pOut == nullptr ) {
+		return false;
+	}
+	*pOut = {};
+	FILE *pFile = fopen( pszTexPath, "rb" );
+	if ( pFile == nullptr ) {
+		fprintf( stderr, "SIREngine: cannot open texture %s\n", pszTexPath );
+		return false;
+	}
+	constexpr size_t MAX_TEX_FILE_BYTES = 16u * 1024u * 1024u;
+	constexpr size_t MAX_TEX_RGBA_BYTES = 2048u * 2048u * 4u; // 16 MiB RGBA8 cap
+	uint8_t *pRaw = ( uint8_t * )malloc( MAX_TEX_FILE_BYTES );
+	if ( pRaw == nullptr ) {
+		( void )fclose( pFile );
+		return false;
+	}
+	const size_t nRead = fread( pRaw, 1, MAX_TEX_FILE_BYTES, pFile );
+	const int nExtra = fgetc( pFile );
+	const bool bReadOk = !ferror( pFile ) && nExtra == EOF && nRead > 0;
+	( void )fclose( pFile );
+	if ( !bReadOk ) {
+		free( pRaw );
+		fprintf( stderr, "SIREngine: failed reading texture %s (empty or >16 MiB)\n", pszTexPath );
+		return false;
+	}
+	uint8_t *pRGBA8 = ( uint8_t * )malloc( MAX_TEX_RGBA_BYTES );
+	if ( pRGBA8 == nullptr ) {
+		free( pRaw );
+		return false;
+	}
+	sirTextureInfo_t info = {};
+	const sirTextureLoadResult_t eRes = sirTextureLoadMemory( pRaw, nRead, pRGBA8, MAX_TEX_RGBA_BYTES, &info );
+	free( pRaw );
+	if ( eRes != SIR_TEX_OK ) {
+		free( pRGBA8 );
+		fprintf( stderr, "SIREngine: invalid BMP/TGA texture %s (code %u)\n", pszTexPath, ( unsigned )eRes );
+		return false;
+	}
+	pOut->pRGBA8 = pRGBA8;
+	pOut->nWidth = info.nWidth;
+	pOut->nHeight = info.nHeight;
+	printf( "SIREngine: loaded %s texture %s (%ux%u, %u bpp)\n", info.eFormat == SIR_TEX_FORMAT_BMP ? "BMP" : "TGA", pszTexPath,
+	        info.nWidth, info.nHeight, ( unsigned )info.nSourceBitsPerPixel );
+	return true;
+}
+
+// [ES] Carga una escena .tscn con SIREditorSceneWorkspace (presupuesto base 512 MiB UMA) y la ejecuta en el viewport 3D con script, malla y textura opcionales.
+// [EN] Loads a .tscn scene via SIREditorSceneWorkspace (512 MiB UMA base budget) and runs it in the 3D viewport with optional script, mesh, and texture.
+static int sirRunSceneFile( const char *pszScenePath, const char *pszScriptPath, const char *pszMeshPath,
+                            const char *pszTexPath ) noexcept
 {
 	constexpr uint64_t N_MIB = UINT64_C( 1024 ) * 1024;
 	SIRMemoryManager memory;
@@ -706,16 +772,23 @@ static int sirRunSceneFile( const char *pszScenePath, const char *pszScriptPath,
 	if ( pszMeshPath != nullptr && !sirLoadObjFileBounded( pszMeshPath, &mesh ) ) {
 		return 2;
 	}
+	sirLoadedTexture_t texture = {};
+	if ( pszTexPath != nullptr && !sirLoadTextureFileBounded( pszTexPath, &texture ) ) {
+		free( mesh.pVertices );
+		return 2;
+	}
 	sirViewportScriptState_t *pScript = nullptr;
 	if ( pszScriptPath != nullptr ) {
 		pScript = ( sirViewportScriptState_t * )calloc( 1, sizeof( sirViewportScriptState_t ) );
 		if ( pScript == nullptr ) {
+			free( texture.pRGBA8 );
 			free( mesh.pVertices );
 			fputs( "SIREngine: out of memory for script host\n", stderr );
 			return 1;
 		}
 		if ( !sirViewportLoadScript( pszScriptPath, pScript ) ) {
 			free( pScript );
+			free( texture.pRGBA8 );
 			free( mesh.pVertices );
 			return 2;
 		}
@@ -726,10 +799,15 @@ static int sirRunSceneFile( const char *pszScenePath, const char *pszScriptPath,
 	callbacks.pUser = pScript;
 	callbacks.pCustomMeshVertices = mesh.pVertices != nullptr ? &mesh.pVertices[0].fPos[0] : nullptr;
 	callbacks.nCustomMeshVertexCount = mesh.nVertexCount;
-	const bool bHasCallbacks = callbacks.pfnOnFrame != nullptr || callbacks.pCustomMeshVertices != nullptr;
+	callbacks.pTextureRGBA8 = texture.pRGBA8;
+	callbacks.nTextureWidth = texture.nWidth;
+	callbacks.nTextureHeight = texture.nHeight;
+	const bool bHasCallbacks =
+	    callbacks.pfnOnFrame != nullptr || callbacks.pCustomMeshVertices != nullptr || callbacks.pTextureRGBA8 != nullptr;
 	const int nResult =
 	    sirRunOpenGLSceneWindow( application, runtime, szTitle, szVisuals, nVisualCount, bHasCallbacks ? &callbacks : nullptr );
 	free( pScript );
+	free( texture.pRGBA8 );
 	free( mesh.pVertices );
 	return nResult;
 }
@@ -744,7 +822,7 @@ int main( int nArgs, char **pszArgs )
 		}
 
 		if ( strcmp( pszArgs[1], "--help" ) == 0 ) {
-			puts( "Usage: SIREngine [--version|--help|--input-window|--gl-window [--script <file.sir>] [--mesh <file.obj>]|--scene <file.tscn> [--script <file.sir>] [--mesh <file.obj>]|--runtime-info]" );
+			puts( "Usage: SIREngine [--version|--help|--input-window|--gl-window [--script <file.sir>] [--mesh <file.obj>] [--texture <file.bmp|tga>]|--scene <file.tscn> [--script <file.sir>] [--mesh <file.obj>] [--texture <file.bmp|tga>]|--runtime-info]" );
 			return 0;
 		}
 
@@ -760,27 +838,33 @@ int main( int nArgs, char **pszArgs )
 			const char *pszScenePath = pszArgs[2];
 			const char *pszScriptPath = nullptr;
 			const char *pszMeshPath = nullptr;
+			const char *pszTexPath = nullptr;
 			for ( int i = 3; i < nArgs; ++i ) {
 				if ( strcmp( pszArgs[i], "--script" ) == 0 && i + 1 < nArgs ) {
 					pszScriptPath = pszArgs[++i];
 				} else if ( strcmp( pszArgs[i], "--mesh" ) == 0 && i + 1 < nArgs ) {
 					pszMeshPath = pszArgs[++i];
+				} else if ( strcmp( pszArgs[i], "--texture" ) == 0 && i + 1 < nArgs ) {
+					pszTexPath = pszArgs[++i];
 				} else {
 					fputs( "Unknown option\n", stderr );
 					return 2;
 				}
 			}
-			return sirRunSceneFile( pszScenePath, pszScriptPath, pszMeshPath );
+			return sirRunSceneFile( pszScenePath, pszScriptPath, pszMeshPath, pszTexPath );
 		}
 
 		if ( strcmp( pszArgs[1], "--gl-window" ) == 0 ) {
 			const char *pszScriptPath = nullptr;
 			const char *pszMeshPath = nullptr;
+			const char *pszTexPath = nullptr;
 			for ( int i = 2; i < nArgs; ++i ) {
 				if ( strcmp( pszArgs[i], "--script" ) == 0 && i + 1 < nArgs ) {
 					pszScriptPath = pszArgs[++i];
 				} else if ( strcmp( pszArgs[i], "--mesh" ) == 0 && i + 1 < nArgs ) {
 					pszMeshPath = pszArgs[++i];
+				} else if ( strcmp( pszArgs[i], "--texture" ) == 0 && i + 1 < nArgs ) {
+					pszTexPath = pszArgs[++i];
 				} else {
 					fputs( "Unknown option\n", stderr );
 					return 2;
@@ -792,16 +876,23 @@ int main( int nArgs, char **pszArgs )
 			if ( pszMeshPath != nullptr && !sirLoadObjFileBounded( pszMeshPath, &mesh ) ) {
 				return 2;
 			}
+			sirLoadedTexture_t texture = {};
+			if ( pszTexPath != nullptr && !sirLoadTextureFileBounded( pszTexPath, &texture ) ) {
+				free( mesh.pVertices );
+				return 2;
+			}
 			sirViewportScriptState_t *pScript = nullptr;
 			if ( pszScriptPath != nullptr ) {
 				pScript = ( sirViewportScriptState_t * )calloc( 1, sizeof( sirViewportScriptState_t ) );
 				if ( pScript == nullptr ) {
+					free( texture.pRGBA8 );
 					free( mesh.pVertices );
 					fputs( "SIREngine: out of memory for script host\n", stderr );
 					return 1;
 				}
 				if ( !sirViewportLoadScript( pszScriptPath, pScript ) ) {
 					free( pScript );
+					free( texture.pRGBA8 );
 					free( mesh.pVertices );
 					return 2;
 				}
@@ -812,9 +903,14 @@ int main( int nArgs, char **pszArgs )
 			callbacks.pUser = pScript;
 			callbacks.pCustomMeshVertices = mesh.pVertices != nullptr ? &mesh.pVertices[0].fPos[0] : nullptr;
 			callbacks.nCustomMeshVertexCount = mesh.nVertexCount;
-			const bool bHasCallbacks = callbacks.pfnOnFrame != nullptr || callbacks.pCustomMeshVertices != nullptr;
+			callbacks.pTextureRGBA8 = texture.pRGBA8;
+			callbacks.nTextureWidth = texture.nWidth;
+			callbacks.nTextureHeight = texture.nHeight;
+			const bool bHasCallbacks =
+			    callbacks.pfnOnFrame != nullptr || callbacks.pCustomMeshVertices != nullptr || callbacks.pTextureRGBA8 != nullptr;
 			const int nResult = sirRunOpenGLWindow( application, runtime, bHasCallbacks ? &callbacks : nullptr );
 			free( pScript );
+			free( texture.pRGBA8 );
 			free( mesh.pVertices );
 			return nResult;
 		}

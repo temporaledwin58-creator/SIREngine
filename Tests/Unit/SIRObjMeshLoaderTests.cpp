@@ -42,20 +42,29 @@ int main( void )
 	assert( info.nSourcePositions == 4 && info.nTriangleCount == 2 && info.nVertexCount == 6 );
 	assert( fabsf( szVerts[0].fNormal[1] - 1.0f ) < 0.001f );
 
-	// [ES] 2. Triangulo con indices negativos y normales explicitas (v/vt/vn y v//vn)
-	// [EN] 2. Triangle with negative indices and explicit normals (v/vt/vn and v//vn)
+	// [ES] 2. Triangulo con indices negativos, normales explicitas y UVs 'vt' (v/vt/vn y v//vn)
+	// [EN] 2. Triangle with negative indices, explicit normals, and 'vt' UVs (v/vt/vn and v//vn)
 	static constexpr char szNegObj[] =
 	    "v 0 0 0\n"
 	    "v 1 0 0\n"
 	    "v 0 1 0\n"
+	    "vt 0.25 0.75\n"
+	    "vt 1.0 0.5\n"
 	    "vn 0 0 1\n"
-	    "f -3/1/-1 -2//-1 -1//-1\n";
-	assert( sirMeshLoadObjMemory( szNegObj, sizeof( szNegObj ) - 1, bufs, &info ) == SIR_OBJ_OK );
-	assert( info.nTriangleCount == 1 && info.nVertexCount == 3 && info.nSourceNormals == 1 );
+	    "f -3/1/-1 -2/-1/-1 -1//-1\n";
+	float szUV[16 * 2] = {};
+	const sirObjLoadBuffers_t uvBufs = { szPos, 16, szNorm, 16, szVerts, 16, szUV, 16 };
+	assert( sirMeshLoadObjMemory( szNegObj, sizeof( szNegObj ) - 1, uvBufs, &info ) == SIR_OBJ_OK );
+	assert( info.nTriangleCount == 1 && info.nVertexCount == 3 && info.nSourceNormals == 1 && info.nSourceUVs == 2 );
 	assert( fabsf( szVerts[0].fNormal[2] - 1.0f ) < 0.001f );
+	assert( fabsf( szVerts[0].fUV[0] - 0.25f ) < 0.001f && fabsf( szVerts[0].fUV[1] - 0.75f ) < 0.001f );
+	assert( fabsf( szVerts[1].fUV[0] - 1.0f ) < 0.001f && fabsf( szVerts[1].fUV[1] - 0.5f ) < 0.001f );
+	assert( fabsf( szVerts[2].fUV[0] ) < 0.001f && fabsf( szVerts[2].fUV[1] ) < 0.001f );
 
-	// [ES] 3. Casos negativos (indice fuera de rango, capacidad insuficiente, malla vacia)
-	// [EN] 3. Negative cases (out-of-range index, capacity overflow, empty mesh)
+	// [ES] 3. Casos negativos (indice fuera de rango de posicion o UV, capacidad insuficiente, malla vacia)
+	// [EN] 3. Negative cases (out-of-range position or UV index, capacity overflow, empty mesh)
+	static constexpr char szBadUvIdx[] = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/2 2/1 3/1\n";
+	assert( sirMeshLoadObjMemory( szBadUvIdx, sizeof( szBadUvIdx ) - 1, uvBufs, &info ) == SIR_OBJ_OUT_OF_RANGE_INDEX );
 	static constexpr char szBadIdx[] = "v 0 0 0\nf 1 2 3\n";
 	assert( sirMeshLoadObjMemory( szBadIdx, sizeof( szBadIdx ) - 1, bufs, &info ) == SIR_OBJ_OUT_OF_RANGE_INDEX );
 
