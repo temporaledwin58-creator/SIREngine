@@ -21,7 +21,7 @@ target_link_libraries(SIREditorAuthoring PUBLIC SIR::Core)
 sir_configure_owned_target(SIREditorAuthoring)
 
 # Native SIREditor process with integrated 3D OpenGL scene viewport and F6 Play/Stop script preview.
-add_executable(SIREditor Main.cpp ../SIRGLWindow.cpp ../SIRRuntimeHost.cpp ../SIRViewportScriptRunner.cpp)
+add_executable(SIREditor Main.cpp ../SIRGLWindow.cpp ../SIRRuntimeHost.cpp ../SIRViewportScriptRunner.cpp ../SIRViewportUI.cpp)
 target_link_libraries(SIREditor PRIVATE SIR::EditorAuthoring SIR::MeshCache SIR::Scripting SIR::UI SIR::Audio SIR::Graphics SIR::Resources SIR::World)
 if(UNIX AND NOT APPLE)
     find_package(OpenGL QUIET)

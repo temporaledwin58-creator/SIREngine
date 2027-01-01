@@ -125,6 +125,14 @@ target_link_libraries(SIREditorPlaySnapshotTests PRIVATE SIR::EditorAuthoring)
 add_test(NAME editor.scene.play-snapshot COMMAND SIREditorPlaySnapshotTests)
 sir_configure_owned_target(SIREditorPlaySnapshotTests)
 
+# [ES] Test unitario del menu 2D clicable del viewport (barra superior y panel de movimiento).
+# [EN] Unit test for the clickable 2D viewport menu (top toolbar and move panel).
+add_executable(SIRViewportUITests SIRViewportUITests.cpp ../../Source/SIRViewportUI.cpp)
+target_link_libraries(SIRViewportUITests PRIVATE SIR::Core)
+target_include_directories(SIRViewportUITests PRIVATE "${PROJECT_SOURCE_DIR}/Source")
+add_test(NAME ui.viewport.menu COMMAND SIRViewportUITests)
+sir_configure_owned_target(SIRViewportUITests)
+
 # Source-format scalar edit preservation and fail-closed writer.
 add_executable(SIREditorTextWriterTests SIREditorTextWriterTests.cpp)
 target_link_libraries(SIREditorTextWriterTests PRIVATE SIR::EditorAuthoring)

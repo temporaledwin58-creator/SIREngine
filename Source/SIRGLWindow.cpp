@@ -15,6 +15,7 @@ of merchantability, fitness for a particular purpose and noninfringement.
 
 #include <SIRGLWindow.h>
 #include <SIRRuntimeHost.h>
+#include <SIRViewportUI.h>
 #include <Editor/Scene/SIREditorPlaySnapshot.h>
 #include <Editor/Scene/SIREditorTransformHistory.h>
 #include <World/Collision/SIRWorldCollision.h>
@@ -629,6 +630,8 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	GLuint hCubeVAO = 0, hCubeVBO = 0;
 	GLuint hGridVAO = 0, hGridVBO = 0;
 	GLuint hLinkVAO = 0, hLinkVBO = 0;
+	GLuint hUIVAO = 0, hUIVBO = 0;
+	float *pUIVerts = ( float * )malloc( ( size_t )SIR_UI_MAX_VERTICES * SIR_UI_VERTEX_FLOATS * sizeof( float ) );
 	GLuint szSlotVAO[SIR_GL_MAX_NODE_MESH_SLOTS] = {};
 	GLuint szSlotVBO[SIR_GL_MAX_NODE_MESH_SLOTS] = {};
 	uint32_t szSlotVertCount[SIR_GL_MAX_NODE_MESH_SLOTS] = {};
@@ -695,6 +698,8 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			setupMeshVAO( &hCubeVAO, &hCubeVBO, pNodeMeshVerts, nNodeMeshBytes, SIR_GL_STATIC_DRAW );
 			setupMeshVAO( &hGridVAO, &hGridVBO, szGridVertices, sizeof( szGridVertices ), SIR_GL_STATIC_DRAW );
 			setupMeshVAO( &hLinkVAO, &hLinkVBO, nullptr, 68 * 2 * SIR_GL_VERTEX_FLOATS * sizeof( float ), SIR_GL_DYNAMIC_DRAW );
+			setupMeshVAO( &hUIVAO, &hUIVBO, nullptr, ( size_t )SIR_UI_MAX_VERTICES * SIR_UI_VERTEX_FLOATS * sizeof( float ),
+			              SIR_GL_DYNAMIC_DRAW );
 
 			// [ES] Sube a GPU los slots de mallas .obj por nodo (acotados a SIR_GL_MAX_NODE_MESH_SLOTS).
 			// [EN] Uploads per-node .obj mesh slots to the GPU (bounded by SIR_GL_MAX_NODE_MESH_SLOTS).
@@ -736,12 +741,15 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	float fCamDist = nNodeCount > 1 ? 6.5f : 4.2f;
 	bool bPaused = pApplication == nullptr;
 	bool bShowGrid = true;
+	bool bShowMovePanel = false;
 	bool bDragging = false;
 	bool bMovedWhileDragging = false;
 	int iPressMouseX = 0;
 	int iPressMouseY = 0;
 	int iLastMouseX = 0;
 	int iLastMouseY = 0;
+	int32_t iHoverMouseX = -1;
+	int32_t iHoverMouseY = -1;
 	uint32_t iSelected = 0;
 	float fSpin = 0.0f;
 	float fSavedSpin = 0.0f;
@@ -759,6 +767,98 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 	auto isScriptInputActive = [&]( void ) noexcept -> bool {
 		return bHasScriptFrame && ( !bAllowPlayToggle || playSnapshot.isPlaying() );
 	};
+	auto buildUIState = [&]( int32_t iMouseX, int32_t iMouseY ) noexcept -> sirViewportUIState_t {
+		sirViewportUIState_t s = {};
+		s.nWidth = nWidth;
+		s.nHeight = nHeight;
+		s.iMouseX = iMouseX;
+		s.iMouseY = iMouseY;
+		s.bAllowPlayToggle = bAllowPlayToggle;
+		s.bIsPlaying = playSnapshot.isPlaying();
+		s.bCanSave = pCallbacks != nullptr && pCallbacks->pfnOnSave != nullptr;
+		s.bCanUndo = transformHistory.canUndo();
+		s.bCanRedo = transformHistory.canRedo();
+		s.bShowGrid = bShowGrid;
+		s.bShowMovePanel = bShowMovePanel;
+		s.bHasNodes = nNodeCount > 0u;
+		return s;
+	};
+	auto triggerPlayStop = [&]( void ) {
+		if ( !bAllowPlayToggle ) {
+			return;
+		}
+		float szScratchPos[SIR_EDITOR_PLAY_SNAPSHOT_MAX_NODES][3] = {};
+		const uint32_t nCap =
+		    nNodeCount < SIR_EDITOR_PLAY_SNAPSHOT_MAX_NODES ? nNodeCount : SIR_EDITOR_PLAY_SNAPSHOT_MAX_NODES;
+		if ( !playSnapshot.isPlaying() ) {
+			for ( uint32_t iNode = 0u; iNode < nCap; ++iNode ) {
+				memcpy( szScratchPos[iNode], pNodes[iNode].fPos, sizeof( szScratchPos[iNode] ) );
+			}
+			( void )playSnapshot.beginPlay( szScratchPos, nCap );
+			fSavedSpin = fSpin;
+			bPaused = false;
+			updateTitle( iSelected, "[PLAYING] " );
+			printf( "SIREditor: Play mode started (F6) - captured %u node(s)\n", nCap );
+			fflush( stdout );
+		} else {
+			( void )playSnapshot.stopAndRestore( szScratchPos, nCap );
+			for ( uint32_t iNode = 0u; iNode < nCap; ++iNode ) {
+				memcpy( pNodes[iNode].fPos, szScratchPos[iNode], sizeof( szScratchPos[iNode] ) );
+			}
+			fSpin = fSavedSpin;
+			bKeyLeft = bKeyRight = bKeyUp = bKeyDown = bKeyJump = false;
+			bPaused = true;
+			updateTitle( iSelected, "[STOPPED] " );
+			printf( "SIREditor: Play mode stopped (F6) - restored %u node(s)\n", nCap );
+			fflush( stdout );
+		}
+	};
+	auto triggerSave = [&]( void ) {
+		if ( pCallbacks == nullptr || pCallbacks->pfnOnSave == nullptr ) {
+			return;
+		}
+		if ( playSnapshot.isPlaying() ) {
+			updateTitle( iSelected, "[STOP PLAY TO SAVE] " );
+		} else {
+			const bool bSaved = pCallbacks->pfnOnSave( pNodes, nNodeCount, pCallbacks->pUser );
+			fSaveFlashTimer = 0.35f;
+			bSaveFlashOk = bSaved;
+			updateTitle( iSelected, bSaved ? "[SAVED] " : "[SAVE FAILED] " );
+		}
+	};
+	auto triggerUndo = [&]( void ) {
+		if ( playSnapshot.isPlaying() ) {
+			return;
+		}
+		sirEditorTransformEdit_t edit = {};
+		if ( transformHistory.undo( &edit ) && edit.nNodeIndex < nNodeCount ) {
+			memcpy( pNodes[edit.nNodeIndex].fPos, edit.fBefore, sizeof( edit.fBefore ) );
+			iSelected = edit.nNodeIndex;
+			updateTitle( iSelected, "[UNDO] " );
+		}
+	};
+	auto triggerRedo = [&]( void ) {
+		if ( playSnapshot.isPlaying() ) {
+			return;
+		}
+		sirEditorTransformEdit_t edit = {};
+		if ( transformHistory.redo( &edit ) && edit.nNodeIndex < nNodeCount ) {
+			memcpy( pNodes[edit.nNodeIndex].fPos, edit.fAfter, sizeof( edit.fAfter ) );
+			iSelected = edit.nNodeIndex;
+			updateTitle( iSelected, "[REDO] " );
+		}
+	};
+	auto moveSelectedNode = [&]( float fDx, float fDy, float fDz ) {
+		if ( playSnapshot.isPlaying() || nNodeCount == 0u || iSelected >= nNodeCount ) {
+			return;
+		}
+		float fBefore[3] = { pNodes[iSelected].fPos[0], pNodes[iSelected].fPos[1], pNodes[iSelected].fPos[2] };
+		pNodes[iSelected].fPos[0] += fDx;
+		pNodes[iSelected].fPos[1] += fDy;
+		pNodes[iSelected].fPos[2] += fDz;
+		transformHistory.push( iSelected, fBefore, pNodes[iSelected].fPos );
+		updateTitle( iSelected, nullptr );
+	};
 
 	bool bRunning = true;
 	const double dStart = sirMonotonicSeconds();
@@ -775,6 +875,55 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 					nHeight = ( uint32_t )event.xconfigure.height;
 				}
 			} else if ( event.type == ButtonPress ) {
+				iHoverMouseX = event.xbutton.x;
+				iHoverMouseY = event.xbutton.y;
+				if ( event.xbutton.button == Button1 ) {
+					// [ES] Comprueba primero si el clic cae sobre la barra de menu 2D o el panel de movimiento.
+					// [EN] Checks first if the click falls on the 2D menu bar or expandable move panel.
+					const sirViewportUIState_t uiState = buildUIState( event.xbutton.x, event.xbutton.y );
+					if ( sirViewportUIIsPointOverMenu( uiState, event.xbutton.x, event.xbutton.y ) ) {
+						sirViewportUIButton_t szButtons[SIR_UI_MAX_BUTTONS] = {};
+						const uint32_t nBtnCount = sirViewportUIBuildLayout( uiState, szButtons, SIR_UI_MAX_BUTTONS );
+						const sirViewportUIAction_t eAct =
+						    sirViewportUIHitTest( szButtons, nBtnCount, event.xbutton.x, event.xbutton.y );
+						switch ( eAct ) {
+						case SIR_UI_ACTION_PLAY_STOP: triggerPlayStop(); break;
+						case SIR_UI_ACTION_SAVE: triggerSave(); break;
+						case SIR_UI_ACTION_UNDO: triggerUndo(); break;
+						case SIR_UI_ACTION_REDO: triggerRedo(); break;
+						case SIR_UI_ACTION_PREV_NODE:
+							if ( nNodeCount > 0u ) {
+								iSelected = ( iSelected + nNodeCount - 1u ) % nNodeCount;
+								updateTitle( iSelected, nullptr );
+							}
+							break;
+						case SIR_UI_ACTION_NEXT_NODE:
+							if ( nNodeCount > 0u ) {
+								iSelected = ( iSelected + 1u ) % nNodeCount;
+								updateTitle( iSelected, nullptr );
+							}
+							break;
+						case SIR_UI_ACTION_TOGGLE_GRID: bShowGrid = !bShowGrid; break;
+						case SIR_UI_ACTION_TOGGLE_MOVE_PANEL: bShowMovePanel = !bShowMovePanel; break;
+						case SIR_UI_ACTION_RESET_CAMERA:
+							fCamYaw = 0.55f;
+							fCamPitch = 0.42f;
+							fCamDist = nNodeCount > 1u ? 6.5f : 4.2f;
+							break;
+						case SIR_UI_ACTION_QUIT: bRunning = false; break;
+						case SIR_UI_ACTION_MOVE_NEG_X: moveSelectedNode( -0.25f, 0.0f, 0.0f ); break;
+						case SIR_UI_ACTION_MOVE_POS_X: moveSelectedNode( 0.25f, 0.0f, 0.0f ); break;
+						case SIR_UI_ACTION_MOVE_NEG_Y: moveSelectedNode( 0.0f, -0.25f, 0.0f ); break;
+						case SIR_UI_ACTION_MOVE_POS_Y: moveSelectedNode( 0.0f, 0.25f, 0.0f ); break;
+						case SIR_UI_ACTION_MOVE_NEG_Z: moveSelectedNode( 0.0f, 0.0f, -0.25f ); break;
+						case SIR_UI_ACTION_MOVE_POS_Z: moveSelectedNode( 0.0f, 0.0f, 0.25f ); break;
+						case SIR_UI_ACTION_ZOOM_IN: fCamDist = fCamDist > 1.8f ? fCamDist - 0.55f : 1.8f; break;
+						case SIR_UI_ACTION_ZOOM_OUT: fCamDist = fCamDist < 24.0f ? fCamDist + 0.55f : 24.0f; break;
+						default: break;
+						}
+						continue;
+					}
+				}
 				if ( event.xbutton.button == Button1 || event.xbutton.button == Button3 ) {
 					bDragging = true;
 					bMovedWhileDragging = false;
@@ -788,7 +937,7 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 					fCamDist = fCamDist < 24.0f ? fCamDist + 0.55f : 24.0f;
 				}
 			} else if ( event.type == ButtonRelease ) {
-				if ( event.xbutton.button == Button1 && !bMovedWhileDragging && nNodeCount > 0 ) {
+				if ( event.xbutton.button == Button1 && bDragging && !bMovedWhileDragging && nNodeCount > 0 ) {
 					// [ES] Clic izquierdo sin arrastre: ray-picking 3D contra el AABB de cada nodo para seleccionar el mas cercano.
 					// [EN] Left-click without drag: 3D ray-picking against each node's AABB to select the closest hit.
 					float fRayOrigin[3] = {};
@@ -813,20 +962,24 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				if ( event.xbutton.button == Button1 || event.xbutton.button == Button3 ) {
 					bDragging = false;
 				}
-			} else if ( event.type == MotionNotify && bDragging ) {
-				const int nDx = event.xmotion.x - iLastMouseX;
-				const int nDy = event.xmotion.y - iLastMouseY;
-				if ( abs( event.xmotion.x - iPressMouseX ) + abs( event.xmotion.y - iPressMouseY ) > 4 ) {
-					bMovedWhileDragging = true;
-				}
-				iLastMouseX = event.xmotion.x;
-				iLastMouseY = event.xmotion.y;
-				fCamYaw += ( float )nDx * 0.008f;
-				fCamPitch += ( float )nDy * 0.008f;
-				if ( fCamPitch > 1.40f ) {
-					fCamPitch = 1.40f;
-				} else if ( fCamPitch < -1.40f ) {
-					fCamPitch = -1.40f;
+			} else if ( event.type == MotionNotify ) {
+				iHoverMouseX = event.xmotion.x;
+				iHoverMouseY = event.xmotion.y;
+				if ( bDragging ) {
+					const int nDx = event.xmotion.x - iLastMouseX;
+					const int nDy = event.xmotion.y - iLastMouseY;
+					if ( abs( event.xmotion.x - iPressMouseX ) + abs( event.xmotion.y - iPressMouseY ) > 4 ) {
+						bMovedWhileDragging = true;
+					}
+					iLastMouseX = event.xmotion.x;
+					iLastMouseY = event.xmotion.y;
+					fCamYaw += ( float )nDx * 0.008f;
+					fCamPitch += ( float )nDy * 0.008f;
+					if ( fCamPitch > 1.40f ) {
+						fCamPitch = 1.40f;
+					} else if ( fCamPitch < -1.40f ) {
+						fCamPitch = -1.40f;
+					}
 				}
 			} else if ( event.type == KeyRelease ) {
 				const KeySym key = XLookupKeysym( &event.xkey, 0 );
@@ -859,62 +1012,15 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 				if ( key == XK_Escape ) {
 					bRunning = false;
 				} else if ( key == XK_F6 && bAllowPlayToggle ) {
-					// [ES] Alterna modo Play/Stop en SIREditor: captura posiciones y rotacion al iniciar y las restaura al detener.
-					// [EN] Toggles Play/Stop mode in SIREditor: captures positions and spin on Play and restores both on Stop.
-					float szScratchPos[SIR_EDITOR_PLAY_SNAPSHOT_MAX_NODES][3] = {};
-					const uint32_t nCap =
-					    nNodeCount < SIR_EDITOR_PLAY_SNAPSHOT_MAX_NODES ? nNodeCount : SIR_EDITOR_PLAY_SNAPSHOT_MAX_NODES;
-					if ( !playSnapshot.isPlaying() ) {
-						for ( uint32_t iNode = 0u; iNode < nCap; ++iNode ) {
-							memcpy( szScratchPos[iNode], pNodes[iNode].fPos, sizeof( szScratchPos[iNode] ) );
-						}
-						( void )playSnapshot.beginPlay( szScratchPos, nCap );
-						fSavedSpin = fSpin;
-						bPaused = false;
-						updateTitle( iSelected, "[PLAYING] " );
-						printf( "SIREditor: Play mode started (F6) - captured %u node(s)\n", nCap );
-						fflush( stdout );
-					} else {
-						( void )playSnapshot.stopAndRestore( szScratchPos, nCap );
-						for ( uint32_t iNode = 0u; iNode < nCap; ++iNode ) {
-							memcpy( pNodes[iNode].fPos, szScratchPos[iNode], sizeof( szScratchPos[iNode] ) );
-						}
-						fSpin = fSavedSpin;
-						bKeyLeft = bKeyRight = bKeyUp = bKeyDown = bKeyJump = false;
-						bPaused = true;
-						updateTitle( iSelected, "[STOPPED] " );
-						printf( "SIREditor: Play mode stopped (F6) - restored %u node(s)\n", nCap );
-						fflush( stdout );
-					}
+					triggerPlayStop();
 				} else if ( ( ( bCtrl && ( key == XK_s || key == XK_S ) ) || key == XK_F5 ) && pCallbacks != nullptr &&
 				            pCallbacks->pfnOnSave != nullptr ) {
-					if ( playSnapshot.isPlaying() ) {
-						updateTitle( iSelected, "[STOP PLAY TO SAVE] " );
-					} else {
-						const bool bSaved = pCallbacks->pfnOnSave( pNodes, nNodeCount, pCallbacks->pUser );
-						fSaveFlashTimer = 0.35f;
-						bSaveFlashOk = bSaved;
-						updateTitle( iSelected, bSaved ? "[SAVED] " : "[SAVE FAILED] " );
-					}
+					triggerSave();
 				} else if ( !playSnapshot.isPlaying() && bCtrl &&
 				            ( key == XK_y || key == XK_Y || ( bShift && ( key == XK_z || key == XK_Z ) ) ) ) {
-					// [ES] Rehacer la ultima transformacion deshecha (Ctrl+Y o Ctrl+Shift+Z).
-					// [EN] Redo the last undone node transform (Ctrl+Y or Ctrl+Shift+Z).
-					sirEditorTransformEdit_t edit = {};
-					if ( transformHistory.redo( &edit ) && edit.nNodeIndex < nNodeCount ) {
-						memcpy( pNodes[edit.nNodeIndex].fPos, edit.fAfter, sizeof( edit.fAfter ) );
-						iSelected = edit.nNodeIndex;
-						updateTitle( iSelected, "[REDO] " );
-					}
+					triggerRedo();
 				} else if ( !playSnapshot.isPlaying() && bCtrl && ( key == XK_z || key == XK_Z ) ) {
-					// [ES] Deshacer la ultima transformacion de nodo (Ctrl+Z).
-					// [EN] Undo the last node transform (Ctrl+Z).
-					sirEditorTransformEdit_t edit = {};
-					if ( transformHistory.undo( &edit ) && edit.nNodeIndex < nNodeCount ) {
-						memcpy( pNodes[edit.nNodeIndex].fPos, edit.fBefore, sizeof( edit.fBefore ) );
-						iSelected = edit.nNodeIndex;
-						updateTitle( iSelected, "[UNDO] " );
-					}
+					triggerUndo();
 				} else if ( !isScriptInputActive() && ( key == XK_a || key == XK_A || key == XK_Left ) ) {
 					fCamYaw -= 0.14f;
 				} else if ( !isScriptInputActive() && ( key == XK_d || key == XK_D || key == XK_Right ) ) {
@@ -1094,6 +1200,31 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 			if ( hTexture != 0 ) {
 				glBindTexture( GL_TEXTURE_2D, 0 );
 			}
+
+			// [ES] 4. Dibuja el menu 2D clicable (barra superior + panel de movimiento) sin depth-test sobre OpenGL 2.1..4.6.
+			// [EN] 4. Draws the clickable 2D menu overlay (top toolbar + move panel) with depth-test disabled on OpenGL 2.1..4.6.
+			if ( pUIVerts != nullptr && hUIVBO != 0 ) {
+				const sirViewportUIState_t uiState = buildUIState( iHoverMouseX, iHoverMouseY );
+				sirViewportUIButton_t szButtons[SIR_UI_MAX_BUTTONS] = {};
+				const uint32_t nBtnCount = sirViewportUIBuildLayout( uiState, szButtons, SIR_UI_MAX_BUTTONS );
+				const uint32_t nUIVerts =
+				    sirViewportUIBuildGeometry( uiState, szButtons, nBtnCount, pUIVerts, SIR_UI_MAX_VERTICES );
+				if ( nUIVerts > 0u ) {
+					glDisable( GL_DEPTH_TEST );
+					gl.glUniformMatrix4fv( iUniformViewProj, 1, GL_FALSE, szIdentity );
+					gl.glUniformMatrix4fv( iUniformModel, 1, GL_FALSE, szIdentity );
+					gl.glUniform3f( iUniformTint, 1.0f, 1.0f, 1.0f );
+					gl.glUniform1i( iUniformUnlit, 1 );
+					gl.glUniform1i( iUniformHasTexture, 0 );
+					gl.glBindBuffer( SIR_GL_ARRAY_BUFFER, hUIVBO );
+					gl.glBufferData( SIR_GL_ARRAY_BUFFER,
+					                 ( ptrdiff_t )( ( size_t )nUIVerts * SIR_UI_VERTEX_FLOATS * sizeof( float ) ), pUIVerts,
+					                 SIR_GL_DYNAMIC_DRAW );
+					bindMeshAttribs( hUIVAO, hUIVBO );
+					glDrawArrays( GL_TRIANGLES, 0, ( GLsizei )nUIVerts );
+					glEnable( GL_DEPTH_TEST );
+				}
+			}
 			if ( bUseVAO ) {
 				gl.glBindVertexArray( 0 );
 			} else {
@@ -1104,10 +1235,17 @@ static int sirRunOpenGLViewportCore( const char *pszWindowPrefix, sirGLSceneNode
 		glXSwapBuffers( pDisplay, hWindow );
 	}
 
+	free( pUIVerts );
 	if ( hTexture != 0 ) {
 		glDeleteTextures( 1, &hTexture );
 	}
 	if ( bHasPipeline ) {
+		if ( hUIVBO != 0 ) {
+			gl.glDeleteBuffers( 1, &hUIVBO );
+		}
+		if ( hUIVAO != 0 ) {
+			gl.glDeleteVertexArrays( 1, &hUIVAO );
+		}
 		for ( uint32_t iSlot = 0; iSlot < nUploadedSlots; ++iSlot ) {
 			if ( szSlotVBO[iSlot] != 0 ) {
 				gl.glDeleteBuffers( 1, &szSlotVBO[iSlot] );
